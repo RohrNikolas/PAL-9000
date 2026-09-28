@@ -1,0 +1,62 @@
+TRANSLATIONS = {
+    "English":{
+        "Dev":"Developed by:",
+        "Lang":"Interface Language",
+        "Theme":"UI Theme",
+        "Scal":"UI Scaling",
+        "Help":"Online help can be found at:",
+        "Welc":"Welcome to",
+        "B1":"Rockets",
+        "B2":"Checklists",
+        "B3":"Flight Data",
+        "B4":"Flight Videos",
+        "B5":"Telemtetry",
+        "B6":"Settings",
+
+    },
+    "Español":{
+        "Dev":"Dessarollado por:",
+        "Lang":"Idioma de usuario",
+        "Theme":"Tema de la interfaz",
+        "Scal":"Escalado de la interfaz",
+        "Help":"Puede consultar ayuda en:",
+        "Welc":"Bienvenido al",
+        "B1":"Cohetes",
+        "B2":"Listas de comprobación",
+        "B3":"Datos de vuelo",
+        "B4":"Vídeos de vuelo",
+        "B5":"Telemetría",
+        "B6":"Configuración",
+
+    },
+    "Deutsch":{
+        "Dev":"Entwickelt von:",
+        "Lang":"Sprachoptionen",
+        "Theme":"UI-Design",
+        "Scal":"Skalierung",
+        "Help":"Online-Hilfe finden Sie unter:",
+        "Welc":"Wilkommen zum",
+        "B1":"Raketen",
+        "B2":"Checklisten",
+        "B3":"Flugdaten",
+        "B4":"Flugvideos",
+        "B5":"Telemetrie",
+        "B6":"Einstellungen",
+
+    },
+    "Français":{
+        "Dev":"Développé par:",
+        "Lang":"Langue de l'interface",
+        "Theme":"Thème de l'interface",
+        "Scal":"Mise à l'échelle",
+        "Help":"Vous trouverez de l'aide en ligne à l'adresse suivante:",
+        "Welc":"Bienvenue au",
+        "B1":"Fusées",
+        "B2":"Listes de contrôle",
+        "B3":"Données de vol",
+        "B4":"Vidéos du vol",
+        "B5":"Télémétrie",
+        "B6":"Paramètres",
+
+    }
+}
