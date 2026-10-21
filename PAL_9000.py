@@ -1,5 +1,6 @@
 import customtkinter as ctk
 from PIL import Image
+import webbrowser
 from Translations import TRANSLATIONS
 
 # Configuring window once @ beginning
@@ -21,7 +22,7 @@ class Settings_Window(ctk.CTkToplevel):
 
         self.parent = parent
         self.title("Settings")
-        self.geometry("400x570")
+        self.geometry("400x590")
         self.resizable(False,False)
 
         self.grid_columnconfigure((0,1), weight=1)
@@ -49,21 +50,24 @@ class Settings_Window(ctk.CTkToplevel):
         self.Appearance = ctk.CTkLabel(self, text= f"{translation["Theme"]}", font=("Sans-Serif", 15))
         self.Appearance.grid(row=6, column=0, padx=(15,10), pady=(10,0))
         self.Appearance_select = ctk.CTkOptionMenu(self, values=["Light", "Dark", "System"], command=self.change_appearance)
+        self.Appearance_select.set("Dark")
         self.Appearance_select.grid(row=6, column=1, padx=(10,15), pady=(10,0))
         self.Scaling = ctk.CTkLabel(self, text=f"{translation["Scal"]}", font=("Sans-Serif", 15))
         self.Scaling.grid(row=7, column=0, padx=(15,10), pady=(10,0))
         self.Scaling_select = ctk.CTkOptionMenu(self, values=["80%", "90%", "100%", "110%", "120%"], command=self.change_scaling)
         self.Scaling_select.set(Scale)
         self.Scaling_select.grid(row=7, column=1, padx=(10,15), pady=(10,0))
-        self.Information3 = ctk.CTkLabel(self, text=f"{translation["Help"]} \n {GitHub}", font=("Sans-Serif", 15))
+        self.Information3 = ctk.CTkLabel(self, text=f"{translation["Help"]}", font=("Sans-Serif", 15))
         self.Information3.grid(row=8, column= 0, columnspan=2, pady=(35,0), padx=(15,15))
+        self.Website = ctk.CTkButton(self, text=GitHub, font=("Sans-Serif", 15, "underline"), text_color=("light blue", "skyblue"), command=lambda: webbrowser.open(GitHub))
+        self.Website.grid(row=9, column = 0, columnspan=2, pady=(5,0), padx=(15,15))
         # Horizontal divider2
         self.Divider1 = ctk.CTkFrame(self, height=2, fg_color="gray")
-        self.Divider1.grid(column=0, row=9, columnspan=2, pady=(20,20), padx=(20,20), sticky = "ew")
+        self.Divider1.grid(column=0, row=10, columnspan=2, pady=(20,20), padx=(20,20), sticky = "ew")
         self.Rst = ctk.CTkButton(self, text="Reset to Default", font=("Sans-Serif", 15), command= self.Reset)
-        self.Rst.grid(row=10, column=0, padx=(20,10), pady=(0,20), sticky = "w")
+        self.Rst.grid(row=11, column=0, padx=(20,10), pady=(0,20), sticky = "w")
         self.Accept = ctk.CTkButton(self, text="Okay", font=("Sans-Serif", 15), command= self.destroy)
-        self.Accept.grid(row=10, column= 1, pady=(0,20), padx=(10,20), sticky = "e")
+        self.Accept.grid(row=11, column= 1, pady=(0,20), padx=(10,20), sticky = "e")
 
     def change_language(self, new_language: str):
         global Language
@@ -74,7 +78,7 @@ class Settings_Window(ctk.CTkToplevel):
         self.LanguageLabel.configure(text= translation["Lang"])
         self.Appearance.configure(text= translation["Theme"])
         self.Scaling.configure(text= translation["Scal"])
-        self.Information3.configure(text=f"{translation["Help"]} \n {GitHub}")
+        self.Information3.configure(text=f"{translation["Help"]}")
         #Parent widgets
         self.parent.EntryLabel.configure(text=f"{translation["Welc"]} PAL 9000 \n {Version}")
         self.parent.Sidebar_Rockets.configure(text=f"{translation["B1"]}")
@@ -96,23 +100,14 @@ class Settings_Window(ctk.CTkToplevel):
     def Reset(self):
         global Language
         ctk.set_widget_scaling(1)
+        self.Scaling_select.set("100%")
         ctk.set_appearance_mode("Dark")
+        self.Appearance_select.set("Dark")
         Language = "English"
+        self.Language_select.set("English")
         translation = TRANSLATIONS[Language]
-        self.Information2.configure(text= f"{translation["Dev"]} \n Nikolas Rohr \n {Release_Date}")
-        self.LanguageLabel.configure(text= translation["Lang"])
-        self.Appearance.configure(text= translation["Theme"])
-        self.Scaling.configure(text= translation["Scal"])
-        self.Information3.configure(text=f"{translation["Help"]} \n {GitHub}")
-        self.parent.EntryLabel.configure(text=f"{translation["Welc"]} PAL 9000 \n {Version}")
-        self.parent.Sidebar_Rockets.configure(text=f"{translation["B1"]}")
-        self.parent.Sidebar_Checklists.configure(text=f"{translation["B2"]}")
-        self.parent.Sidebar_FlightData.configure(text=f"{translation["B3"]}")
-        self.parent.Sidebar_FlightVideo.configure(text=f"{translation["B4"]}")
-        self.parent.Sidebar_Tlm.configure(text=f"{translation["B5"]}")
-        self.parent.Sidebar_Settings.configure(text=f"{translation["B6"]}")
+        self.change_language(Language)        
 
-        #ALWAYS COPY THE WHOLE <change_language> WORDLIST INTO HERE, SO THAT IT ALL RESETS, WHEN THE BUTTON IS PRESSED!!!
 
 class PAL_9000(ctk.CTk): 
     def __init__(self):
@@ -202,6 +197,15 @@ class PAL_9000(ctk.CTk):
     def Settings(self):
         if self.settings_window is None or not self.settings_window.winfo_exists():
             self.settings_window = Settings_Window(self)
+            Width = 400
+            Height = 590
+            scale_factor = 1.5
+            screen_width = self.winfo_screenwidth()
+            screen_height = self.winfo_screenheight()
+            x_pos = int(((screen_width/2)-(Width/2))*scale_factor)
+            y_pos = int(((screen_height/2)-(Height/2))*scale_factor)
+
+            self.settings_window.geometry(f"{Width}x{Height}+{x_pos}+{y_pos}") 
             self.settings_window.lift()
 
         else:
