@@ -1,0 +1,5 @@
+"""Packages required by the PAL 9000 App. A developer can download them all by typing: pip install -r requirements.txt"""
+customtkinter
+Pillow
+PyMuPDF
+tkinterdnd2

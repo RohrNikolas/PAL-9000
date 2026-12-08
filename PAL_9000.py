@@ -1,220 +1,378 @@
+"""PAL 9000 application entry point and main-window controller."""
+
+# Function overview
+# +-------------------------------------------+----------------------------------------------------------------------+
+# | Function                                  | Purpose                                                              |
+# +-------------------------------------------+----------------------------------------------------------------------+
+# | PAL_9000.__init__(...)                    | Initialize this component and its state.                             |
+# +-------------------------------------------+----------------------------------------------------------------------+
+# | PAL_9000._create_sidebar(...)             | Create sidebar.                                                      |
+# +-------------------------------------------+----------------------------------------------------------------------+
+# | PAL_9000._sidebar_width_for_language(...) | Manage width for language.                                           |
+# +-------------------------------------------+----------------------------------------------------------------------+
+# | PAL_9000.toggle_sidebar(...)              | Toggle sidebar.                                                      |
+# +-------------------------------------------+----------------------------------------------------------------------+
+# | PAL_9000.show_page(...)                   | Show page.                                                           |
+# +-------------------------------------------+----------------------------------------------------------------------+
+# | PAL_9000.change_language(...)             | Change language.                                                     |
+# +-------------------------------------------+----------------------------------------------------------------------+
+# | PAL_9000.change_appearance(...)           | Change appearance.                                                   |
+# +-------------------------------------------+----------------------------------------------------------------------+
+# | PAL_9000.change_scaling(...)              | Change scaling.                                                      |
+# +-------------------------------------------+----------------------------------------------------------------------+
+# | PAL_9000.reset_settings(...)              | Reset settings.                                                      |
+# +-------------------------------------------+----------------------------------------------------------------------+
+# | PAL_9000.open_settings(...)               | Open settings.                                                       |
+# +-------------------------------------------+----------------------------------------------------------------------+
+
+
+
+
+
+
+__version__ = "1.0.0"
+
+import sys
+from pathlib import Path
+
+# Resolve sibling modules relative to this entry point, independent of the
+# working directory selected by an IDE or shortcut.
+APP_DIRECTORY = Path(__file__).resolve().parent
+if str(APP_DIRECTORY) not in sys.path:
+    sys.path.insert(0, str(APP_DIRECTORY))
+
 import customtkinter as ctk
 from PIL import Image
-import webbrowser
+
 from Translations import TRANSLATIONS
+from pal9000.support.core import (
+    APP_NAME, ASSETS_DIR, BLUE, BLUE_HOVER, DEFAULT_SETTINGS, FONT_BODY,
+    FONT_SIZES,
+)
+from pal9000.dialogs.common import show_message
+from pal9000.dialogs.settings import SettingsWindow
+from pal9000.pages.checklists import ChecklistsPage
+from pal9000.pages.fleet import FleetPage
+from pal9000.pages.flight_data import FlightDataPage
+from pal9000.pages.home import HomePage
+from pal9000.pages.media import MediaPage
+from pal9000.pages.telemetry import TelemetryPage
+from pal9000.support.stores import load_settings, save_settings
 
-# Configuring window once @ beginning
-ctk.set_appearance_mode("dark")
-ctk.set_default_color_theme("blue")
+try:
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+except ImportError:
+    DND_FILES = None
 
-Version = "V 1.0.0"
-Release_Date = "27.09.2026"
-Language = "English"
-Scale = "100%"
-GitHub = "www.NikolasRohriscool.com"
+    class DnDWrapper:
+        """Fallback base that keeps the app usable without drag-and-drop."""
 
+        pass
+else:
+    DnDWrapper = TkinterDnD.DnDWrapper
 
-class Settings_Window(ctk.CTkToplevel):
-    def __init__(self, parent):
-        super().__init__(parent)
-
-        translation = TRANSLATIONS[Language]
-
-        self.parent = parent
-        self.title("Settings")
-        self.geometry("400x590")
-        self.resizable(False,False)
-
-        self.grid_columnconfigure((0,1), weight=1)
-        self.grid_rowconfigure((0,1,2,3,4,5,6,7,8,9,10), weight=0)
-
-        Logo = ctk.CTkImage(light_image=Image.open(r"C:\Users\rohrc\Documents\ENGINEERING\Electronics and Software\PAL_9000_Project\PAL_9000_App\Logo White.jpg"),
-                                 dark_image=Image.open(r"C:\Users\rohrc\Documents\ENGINEERING\Electronics and Software\PAL_9000_Project\PAL_9000_App\Logo Dark.jpg"), size=(180, 180))
-
-        self.Settings_Logo = ctk.CTkLabel(self, image=Logo, text="")
-        self.Settings_Logo.grid(row=0, column=0, rowspan=3, padx=(10,10), pady=(30,30))
-        self.Information = ctk.CTkLabel(self, text="PAL 9000", font=("Nulshock", 24))
-        self.Information.grid(row=0, column= 1, pady=(30,10), padx=(10,30))
-        self.Information1 = ctk.CTkLabel(self, text=Version, font=("Nulshock", 18))
-        self.Information1.grid(row=1, column=1, padx=(10,30), pady=(0,10))
-        self.Information2 = ctk.CTkLabel(self, text=f"{translation["Dev"]} \n Nikolas Rohr \n {Release_Date}", font=("Nulshock", 14))
-        self.Information2.grid(row=2, column=1, padx=(10,30), pady=(10,10))
-        # Horizontal divider
-        self.Divider = ctk.CTkFrame(self, height=2, fg_color="gray")
-        self.Divider.grid( column=0, row=4, columnspan=2, pady=(20,20), padx=(20,20), sticky="ew")
-        self.LanguageLabel = ctk.CTkLabel(self, text=f"{translation["Lang"]}", font=("Sans-Serif", 15))
-        self.LanguageLabel.grid(row=5, column=0, padx=(15,10), pady=(10,0))
-        self.Language_select = ctk.CTkOptionMenu(self, values=["English", "Español", "Deutsch", "Français"], command= self.change_language)
-        self.Language_select.set(Language)
-        self.Language_select.grid(row=5, column=1, padx=(10,15), pady=(10,0))
-        self.Appearance = ctk.CTkLabel(self, text= f"{translation["Theme"]}", font=("Sans-Serif", 15))
-        self.Appearance.grid(row=6, column=0, padx=(15,10), pady=(10,0))
-        self.Appearance_select = ctk.CTkOptionMenu(self, values=["Light", "Dark", "System"], command=self.change_appearance)
-        self.Appearance_select.set("Dark")
-        self.Appearance_select.grid(row=6, column=1, padx=(10,15), pady=(10,0))
-        self.Scaling = ctk.CTkLabel(self, text=f"{translation["Scal"]}", font=("Sans-Serif", 15))
-        self.Scaling.grid(row=7, column=0, padx=(15,10), pady=(10,0))
-        self.Scaling_select = ctk.CTkOptionMenu(self, values=["80%", "90%", "100%", "110%", "120%"], command=self.change_scaling)
-        self.Scaling_select.set(Scale)
-        self.Scaling_select.grid(row=7, column=1, padx=(10,15), pady=(10,0))
-        self.Information3 = ctk.CTkLabel(self, text=f"{translation["Help"]}", font=("Sans-Serif", 15))
-        self.Information3.grid(row=8, column= 0, columnspan=2, pady=(35,0), padx=(15,15))
-        self.Website = ctk.CTkButton(self, text=GitHub, font=("Sans-Serif", 15, "underline"), text_color=("light blue", "skyblue"), command=lambda: webbrowser.open(GitHub))
-        self.Website.grid(row=9, column = 0, columnspan=2, pady=(5,0), padx=(15,15))
-        # Horizontal divider2
-        self.Divider1 = ctk.CTkFrame(self, height=2, fg_color="gray")
-        self.Divider1.grid(column=0, row=10, columnspan=2, pady=(20,20), padx=(20,20), sticky = "ew")
-        self.Rst = ctk.CTkButton(self, text="Reset to Default", font=("Sans-Serif", 15), command= self.Reset)
-        self.Rst.grid(row=11, column=0, padx=(20,10), pady=(0,20), sticky = "w")
-        self.Accept = ctk.CTkButton(self, text="Okay", font=("Sans-Serif", 15), command= self.destroy)
-        self.Accept.grid(row=11, column= 1, pady=(0,20), padx=(10,20), sticky = "e")
-
-    def change_language(self, new_language: str):
-        global Language
-        Language = new_language
-        translation = TRANSLATIONS[Language]
-
-        self.Information2.configure(text= f"{translation["Dev"]} \n Nikolas Rohr \n {Release_Date}")
-        self.LanguageLabel.configure(text= translation["Lang"])
-        self.Appearance.configure(text= translation["Theme"])
-        self.Scaling.configure(text= translation["Scal"])
-        self.Information3.configure(text=f"{translation["Help"]}")
-        #Parent widgets
-        self.parent.EntryLabel.configure(text=f"{translation["Welc"]} PAL 9000 \n {Version}")
-        self.parent.Sidebar_Rockets.configure(text=f"{translation["B1"]}")
-        self.parent.Sidebar_Checklists.configure(text=f"{translation["B2"]}")
-        self.parent.Sidebar_FlightData.configure(text=f"{translation["B3"]}")
-        self.parent.Sidebar_FlightVideo.configure(text=f"{translation["B4"]}")
-        self.parent.Sidebar_Tlm.configure(text=f"{translation["B5"]}")
-        self.parent.Sidebar_Settings.configure(text=f"{translation["B6"]}")
-
-    def change_appearance(self, new_appearance: str):
-        ctk.set_appearance_mode(new_appearance)
-
-    def change_scaling(self, new_scaling: str):
-        new_scaling_float = int(new_scaling.replace("%", "")) / 100
-        ctk.set_widget_scaling(new_scaling_float)
-        global Scale
-        Scale = new_scaling
-
-    def Reset(self):
-        global Language
-        ctk.set_widget_scaling(1)
-        self.Scaling_select.set("100%")
-        ctk.set_appearance_mode("Dark")
-        self.Appearance_select.set("Dark")
-        Language = "English"
-        self.Language_select.set("English")
-        translation = TRANSLATIONS[Language]
-        self.change_language(Language)        
+SIDEBAR_BLUE = BLUE
+SIDEBAR_BLUE_HOVER = BLUE_HOVER
 
 
-class PAL_9000(ctk.CTk): 
+class PAL_9000(ctk.CTk, DnDWrapper):
+    """Owns the main window, sidebar navigation, pages, and childdialogs."""
+
+    # Purpose: Initialize this component and its state.
     def __init__(self):
+        self.settings = load_settings()
+        ctk.set_appearance_mode(self.settings["appearance"])
+        ctk.set_default_color_theme("blue")
+        ctk.set_widget_scaling(int(self.settings["scale"].replace("%", "")) / 100)
         super().__init__()
+        self.drag_and_drop_available = False
+        if DND_FILES is not None:
+            try:
+                TkinterDnD._require(self)
+                self.drag_and_drop_available = True
+            except Exception:
+                pass
 
-        translation = TRANSLATIONS[Language]
-
-        # call functions here
-        self.configure_window(self._get_window_scaling())
-
-        # create sidebar frame with widgets
-        home = ctk.CTkImage(dark_image=Image.open(r"C:\Users\rohrc\Documents\ENGINEERING\Electronics and Software\PAL_9000_Project\PAL_9000_App\home.png"))
-        settings = ctk.CTkImage(dark_image=Image.open(r"C:\Users\rohrc\Documents\ENGINEERING\Electronics and Software\PAL_9000_Project\PAL_9000_App\settings.png"))
-        database = ctk.CTkImage(dark_image=Image.open(r"C:\Users\rohrc\Documents\ENGINEERING\Electronics and Software\PAL_9000_Project\PAL_9000_App\servers.png"))
-        clipboard = ctk.CTkImage(dark_image=Image.open(r"C:\Users\rohrc\Documents\ENGINEERING\Electronics and Software\PAL_9000_Project\PAL_9000_App\clipboard.png"))
-        video = ctk.CTkImage(dark_image=Image.open(r"C:\Users\rohrc\Documents\ENGINEERING\Electronics and Software\PAL_9000_Project\PAL_9000_App\cam-recorder.png"))
-        antenna = ctk.CTkImage(dark_image=Image.open(r"C:\Users\rohrc\Documents\ENGINEERING\Electronics and Software\PAL_9000_Project\PAL_9000_App\antenna.png"))
-        self.Sidebar = ctk.CTkFrame(self)
-        self.Sidebar.grid_rowconfigure(6, weight=1)
-        self.Sidebar.grid(row=0, column=0, rowspan=4, padx=10, pady=(10, 15), sticky="ns")    # Synonym for packing the Frame (makes it appear) sticky="North, South"
-    
-        #The Menu for the Tabs:
-        self.Sidebar_Rockets = ctk.CTkButton(master=self.Sidebar, text=f"{translation["B1"]}", font=("Sans-Serif", 15),image=home, anchor="w", command= self.Rockets) 
-        self.Sidebar_Rockets.grid(row=1, column=0, padx=10, pady=(10, 0), sticky="we")
-        self.Sidebar_Checklists = ctk.CTkButton(master=self.Sidebar, text=f"{translation["B2"]}", font=("Sans-Serif", 15) ,image=clipboard,anchor="w", command= self.Checklists)
-        self.Sidebar_Checklists.grid(row=2, column=0, padx=10,pady=(10, 0), sticky="we")
-        self.Sidebar_FlightData = ctk.CTkButton(master=self.Sidebar, text=f"{translation["B3"]}", font=("Sans-Serif", 15), image= database, anchor="w", command= self.Data)
-        self.Sidebar_FlightData.grid(row=3, column=0, padx=10, pady=(10, 0), sticky="we")
-        self.Sidebar_FlightVideo = ctk.CTkButton(master=self.Sidebar, text=f"{translation["B4"]}", font=("Sans-Serif", 15) ,image= video, anchor="w", command= self.Video)
-        self.Sidebar_FlightVideo.grid(row=4, column=0, padx=10,pady=(10, 0), sticky="we")
-        self.Sidebar_Tlm = ctk.CTkButton(master=self.Sidebar, text=f"{translation["B5"]}", font=("Sans-Serif", 15), image= antenna ,anchor="w", command= self.Tlm)
-        self.Sidebar_Tlm.grid(row=6, column=0, padx=10, pady=(10,0), sticky="we")
-        self.Sidebar_Settings = ctk.CTkButton(master=self.Sidebar, text=f"{translation["B6"]}", font=("Sans-Serif", 15) ,image=settings, anchor = "w", command= self.Settings)
-        self.Sidebar_Settings.grid(row=7, column=0, padx=10, pady=(10,10), sticky="swe")
-
-    def configure_window(self: ctk, scale_factor: float = 1.0):    #A funciton in a class is called a method
-        self.update_idletasks()
-        self.settings_window = None
-        translation = TRANSLATIONS[Language]
-
-        # configure grid layout: Main window and Sidebar
-        self.grid_columnconfigure(0, weight=0)
-        self.grid_columnconfigure(1, weight=1)
-        self.rowconfigure(0, weight=1)  #Buffer
-        self.rowconfigure(1, weight=0)
-        self.rowconfigure(2, weight=0)
-        self.rowconfigure(3, weight=1)  #Buffer
-        
-        # configure screen position and height/ width
-        Width = 800
-        Height = 500
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        #print(screen_width,screen_height)
-        x_pos = int(((screen_width/2)-(Width/2))*scale_factor)
-        y_pos = int(((screen_height/2)-(Height/2))*scale_factor)
-        #print(x_pos, y_pos)
-        self.geometry(f"{Width}x{Height}+{x_pos}+{y_pos}") 
-        #Goated solution here, thanks IAminos
-        #self.after(201, lambda: self.iconbitmap(r"C:\Users\rohrc\Documents\ENGINEERING\Electronics and Software\PAL_9000_Project\PAL_9000_App\Icon.ico"))
-        self.title("PAL 9000")
+        self.title(APP_NAME)
+        self.geometry("1000x650")
         self.minsize(800, 500)
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
 
-        # Enter message
-        Logo = ctk.CTkImage(light_image=Image.open(r"C:\Users\rohrc\Documents\ENGINEERING\Electronics and Software\PAL_9000_Project\PAL_9000_App\Logo White.jpg"),
-                                 dark_image=Image.open(r"C:\Users\rohrc\Documents\ENGINEERING\Electronics and Software\PAL_9000_Project\PAL_9000_App\Logo Dark.jpg"), size=(250, 250))
-        self.EntryLogo = ctk.CTkLabel(self, image=Logo, text= "")
-        self.EntryLogo.grid(row=1, column=1, pady=(10,10), padx=(10,10))
-        self.EntryLabel = ctk.CTkLabel(self, text=f"{translation["Welc"]} PAL 9000 \n {Version}", text_color="grey", font=("Nulshock", 24))
-        self.EntryLabel.grid(row=2, column=1, pady=(10,20), padx=(10,10))
+        self.settings_window = None
+        self.sidebar_collapsed = False
+        self.current_page = None
+        self.page_instances = {}
+        self.translation = TRANSLATIONS[self.settings["language"]]
 
-    def Rockets(self):
-        pass
+        self._create_sidebar()
+        self.content = ctk.CTkFrame(self, fg_color="transparent")
+        self.content.grid(
+            row=0, column=1, padx=(0, 10), pady=(10, 15), sticky="nsew"
+        )
+        self.content.grid_rowconfigure(0, weight=1)
+        self.content.grid_columnconfigure(0, weight=1)
 
-    def Checklists(self):
-        pass
+        # The welcome screen is the initial view, not a sidebar destination.
+        self.show_page("home")
 
-    def Data(self):
-        pass
+    # Purpose: Create sidebar.
+    def _create_sidebar(self) -> None:
+        self.expanded_sidebar_width = self._sidebar_width_for_language()
+        self.sidebar = ctk.CTkFrame(
+            self, width=self.expanded_sidebar_width, corner_radius=12
+        )
+        self.sidebar.grid(row=0, column=0, padx=10, pady=(10, 15), sticky="ns")
+        self.sidebar.grid_propagate(False)
+        self.sidebar.grid_columnconfigure(0, weight=1)
+        self.sidebar.grid_rowconfigure(6, weight=1)
 
-    def Video(self):
-        pass
+        sidebar_background = self.sidebar.cget("fg_color")
+        sidebar_corner_radius = self.sidebar.cget("corner_radius")
+        self.sidebar_header = ctk.CTkFrame(
+            self.sidebar,
+            height=46,
+            fg_color=sidebar_background,
+            corner_radius=sidebar_corner_radius,
+        )
+        self.sidebar_header.grid(row=0, column=0, sticky="ew")
+        self.sidebar_header.grid_propagate(False)
+        self.sidebar_header.grid_columnconfigure(1, weight=1)
+        self.collapse_image = ctk.CTkImage(
+            light_image=Image.open(ASSETS_DIR / "ui_sidebar.png"),
+            dark_image=Image.open(ASSETS_DIR / "ui_sidebar.png"),
+            size=(26, 26),
+        )
+        self.collapse_button = ctk.CTkButton(
+            self.sidebar_header,
+            text="",
+            image=self.collapse_image,
+            width=40,
+            height=34,
+            corner_radius=5,
+            fg_color=SIDEBAR_BLUE,
+            hover_color=SIDEBAR_BLUE_HOVER,
+            command=self.toggle_sidebar,
+        )
+        self.collapse_button.grid(row=0, column=1, padx=(4, 6), pady=5, sticky="e")
+        self.brand_label = ctk.CTkLabel(
+            self.sidebar_header,
+            text=APP_NAME,
+            text_color="white",
+            font=(FONT_BODY, FONT_SIZES["body"], "bold"),
+            anchor="w",
+        )
+        self.brand_label.grid(row=0, column=0, padx=(10, 4), pady=5, sticky="w")
 
-    def Tlm(self):
-        pass
+        icon_files = {
+            "fleet": "home.png",
+            "checklists": "clipboard.png",
+            "flight_data": "servers.png",
+            "media": "cam-recorder.png",
+            "telemetry": "antenna.png",
+            "settings": "settings.png",
+        }
+        self._sidebar_images = {}
+        self._sidebar_white_images = {}
+        for key, filename in icon_files.items():
+            source = Image.open(ASSETS_DIR / filename).convert("RGBA")
+            alpha = source.getchannel("A")
+            black_icon = Image.new("RGBA", source.size, (20, 20, 20, 255))
+            black_icon.putalpha(alpha)
+            white_icon = Image.new("RGBA", source.size, (255, 255, 255, 255))
+            white_icon.putalpha(alpha)
+            self._sidebar_images[key] = ctk.CTkImage(
+                light_image=black_icon, dark_image=white_icon, size=(26, 26)
+            )
+            self._sidebar_white_images[key] = ctk.CTkImage(
+                light_image=white_icon, dark_image=white_icon, size=(26, 26)
+            )
 
-    def Settings(self):
-        if self.settings_window is None or not self.settings_window.winfo_exists():
-            self.settings_window = Settings_Window(self)
-            Width = 400
-            Height = 590
-            scale_factor = 1.5
-            screen_width = self.winfo_screenwidth()
-            screen_height = self.winfo_screenheight()
-            x_pos = int(((screen_width/2)-(Width/2))*scale_factor)
-            y_pos = int(((screen_height/2)-(Height/2))*scale_factor)
+        self._sidebar_buttons = {}
+        self._sidebar_default_colors = {}
+        menu_items = (
+            ("fleet", "B1", "fleet"),
+            ("checklists", "B2", "checklists"),
+            ("flight_data", "B3", "flight_data"),
+            ("media", "B4", "media"),
+            ("telemetry", "B5", "telemetry"),
+        )
+        for row, (key, label_key, page_key) in enumerate(menu_items, start=1):
+            label = self.translation[label_key]
+            button = ctk.CTkButton(
+                self.sidebar,
+                text=label,
+                image=self._sidebar_images[key],
+                anchor="w",
+                height=40,
+                command=lambda page=page_key: self.show_page(page),
+            )
+            button.grid(row=row, column=0, padx=8, pady=(6, 0), sticky="ew")
+            self._sidebar_buttons[key] = (button, label)
+            self._sidebar_default_colors[key] = {
+                name: button.cget(name)
+                for name in ("fg_color", "hover_color", "text_color")
+            }
 
-            self.settings_window.geometry(f"{Width}x{Height}+{x_pos}+{y_pos}") 
-            self.settings_window.lift()
+        settings_button = ctk.CTkButton(
+            self.sidebar,
+            text=self.translation["B6"],
+            image=self._sidebar_images["settings"],
+            anchor="w",
+            height=40,
+            command=self.open_settings,
+        )
+        settings_button.grid(row=7, column=0, padx=8, pady=8, sticky="sew")
+        self._sidebar_buttons["settings"] = (settings_button, self.translation["B6"])
+        self._sidebar_default_colors["settings"] = {
+            name: settings_button.cget(name)
+            for name in ("fg_color", "hover_color", "text_color")
+        }
 
+    # Purpose: Manage width for language.
+    def _sidebar_width_for_language(self) -> int:
+        labels = [TRANSLATIONS[self.settings["language"]][f"B{i}"] for i in range(1, 7)]
+        longest_label = max(map(len, labels))
+        # Give longer translations room so sidebar labels remain readable.
+        return max(220, min(300, 150 + longest_label * 7))
+
+    # Purpose: Toggle sidebar.
+    def toggle_sidebar(self) -> None:
+        self.sidebar_collapsed = not self.sidebar_collapsed
+        self.sidebar.configure(
+            width=68 if self.sidebar_collapsed else self.expanded_sidebar_width
+        )
+        if self.sidebar_collapsed:
+            self.brand_label.grid_remove()
         else:
-            self.settings_window.deiconify()   # Make it to a window, not only an icon on the Task bar
+            self.brand_label.grid()
+        for key, (button, label) in self._sidebar_buttons.items():
+            button.configure(
+                text="" if self.sidebar_collapsed else label,
+                image=(
+                    self._sidebar_white_images[key]
+                    if self.sidebar_collapsed
+                    else self._sidebar_images[key]
+                ),
+                anchor="center" if self.sidebar_collapsed else "w",
+                width=50 if self.sidebar_collapsed else self.expanded_sidebar_width - 16,
+                height=50 if self.sidebar_collapsed else 40,
+                **(
+                    {
+                        "fg_color": SIDEBAR_BLUE,
+                        "hover_color": SIDEBAR_BLUE_HOVER,
+                        "text_color": "white",
+                    }
+                    if self.sidebar_collapsed
+                    else self._sidebar_default_colors[key]
+                ),
+            )
+
+    # Purpose: Show page.
+    def show_page(self, page_key: str) -> None:
+        page_types = {
+            "home": HomePage,
+            "fleet": FleetPage,
+            "checklists": ChecklistsPage,
+            "flight_data": FlightDataPage,
+            "media": MediaPage,
+            "telemetry": TelemetryPage,
+        }
+        if page_key not in page_types:
+            return
+        previous_page = self.current_page
+        page = self.page_instances.get(page_key)
+        is_new_page = page is None
+        try:
+            if page is None:
+                page = page_types[page_key](self.content)
+            refresh = getattr(page, "refresh", None)
+            if refresh is not None:
+                refresh()
+        except Exception as error:
+            if is_new_page and page is not None:
+                page.destroy()
+            show_message(
+                self,
+                f"{page_key.replace('_', ' ').title()} could not be opened",
+                str(error),
+                kind="error",
+            )
+            return
+
+        if previous_page is not None and previous_page is not page:
+            previous_page.grid_forget()
+        if is_new_page:
+            self.page_instances[page_key] = page
+        self.current_page = page
+        page.grid(row=0, column=0, sticky="nsew")
+
+    # Purpose: Change language.
+    def change_language(self, language: str) -> None:
+        if language not in TRANSLATIONS:
+            return
+        self.settings["language"] = language
+        self.translation = TRANSLATIONS[language]
+        self.expanded_sidebar_width = self._sidebar_width_for_language()
+        if not self.sidebar_collapsed:
+            self.sidebar.configure(width=self.expanded_sidebar_width)
+        save_settings(self.settings)
+
+        labels = {
+            "fleet": self.translation["B1"],
+            "checklists": self.translation["B2"],
+            "flight_data": self.translation["B3"],
+            "media": self.translation["B4"],
+            "telemetry": self.translation["B5"],
+            "settings": self.translation["B6"],
+        }
+        for key, label in labels.items():
+            button, _ = self._sidebar_buttons[key]
+            self._sidebar_buttons[key] = (button, label)
+            button.configure(text="" if self.sidebar_collapsed else label)
+
+        home_page = self.page_instances.get("home")
+        if home_page is not None:
+            home_page.set_language(self.translation)
+        if self.settings_window is not None and self.settings_window.winfo_exists():
+            self.settings_window.refresh_language(self.translation)
+            self.settings_window.language_select.set_title(language)
+
+    # Purpose: Change appearance.
+    def change_appearance(self, appearance: str) -> None:
+        ctk.set_appearance_mode(appearance)
+        self.settings["appearance"] = appearance
+        save_settings(self.settings)
+
+    # Purpose: Change scaling.
+    def change_scaling(self, scale: str) -> None:
+        ctk.set_widget_scaling(int(scale.replace("%", "")) / 100)
+        self.settings["scale"] = scale
+        save_settings(self.settings)
+
+    # Purpose: Reset settings.
+    def reset_settings(self) -> None:
+        self.change_language(DEFAULT_SETTINGS["language"])
+        self.change_appearance(DEFAULT_SETTINGS["appearance"])
+        self.change_scaling(DEFAULT_SETTINGS["scale"])
+        if self.settings_window is not None and self.settings_window.winfo_exists():
+            self.settings_window.language_select.set_title(DEFAULT_SETTINGS["language"])
+            self.settings_window.appearance_select.set_title(DEFAULT_SETTINGS["appearance"])
+            self.settings_window.scaling_select.set_title(DEFAULT_SETTINGS["scale"])
+
+    # Purpose: Open settings.
+    def open_settings(self) -> None:
+        if self.settings_window is None or not self.settings_window.winfo_exists():
+            self.settings_window = SettingsWindow(self)
+        else:
+            self.settings_window.deiconify()
             self.settings_window.state("normal")
             self.settings_window.lift()
 
+
 if __name__ == "__main__":
-    #center_window(root, Width, Height, root._get_window_scaling())    
     app = PAL_9000()
-    app.mainloop()
-        
+    try:
+        app.mainloop()
+    except KeyboardInterrupt:
+        app.destroy()
