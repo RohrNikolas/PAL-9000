@@ -102,7 +102,7 @@
 # +----------------------------------------+----------------------------------------------------------------------+
 # | load_settings(...)                     | Load settings, filling missing or invalid lines with safe defaults.  |
 # +----------------------------------------+----------------------------------------------------------------------+
-# | save_settings(...)                     | Persist settings in the existing three-line Settings.txt format.     |
+# | save_settings(...)                     | Persist settings in the Settings.txt format.                           |
 # +----------------------------------------+----------------------------------------------------------------------+
 
 
@@ -494,6 +494,13 @@ class FlightDataStore:
             raise ValueError("CSV file path is outside the application data folder.")
         return path
 
+    # Purpose: Remove one dataset from the active catalog without deleting its CSV.
+    def delete_dataset(self, record_id: str) -> None:
+        records = self._read()
+        remaining = [record for record in records if record.get("id") != record_id]
+        if len(remaining) != len(records):
+            self._write(remaining)
+
     # Purpose: Delete for flight.
     def delete_for_flight(self, rocket_id: str, flight_id: str) -> None:
         records = self._read()
@@ -539,26 +546,45 @@ class MediaStore:
     # Purpose: Manage media.
     def list_media(self, rocket_id: str | None = None, flight_id: str | None = None,
                    kind: str | None = None) -> list[dict]:
+        scope = "flight" if flight_id is not None else "rocket" if rocket_id is not None else "all"
+        return self.list_collection(scope, rocket_id, flight_id, kind or "Both")
+
+    # Purpose: Query one media collection and its independent media type filter.
+    def list_collection(self, scope="all", rocket_id=None, flight_id=None,
+                        media_type="Both") -> list[dict]:
         records = self._read()
-        if rocket_id is not None:
+        if scope == "rocket":
             records = [r for r in records if r.get("rocket_id") == rocket_id]
-        if flight_id is not None:
-            records = [r for r in records if r.get("flight_id") == flight_id]
-        if kind is not None:
-            records = [r for r in records if r.get("kind") == kind]
+        elif scope == "flight":
+            records = [r for r in records if r.get("rocket_id") == rocket_id
+                       and r.get("flight_id") == flight_id]
+        elif scope == "unassigned":
+            records = [r for r in records if not r.get("rocket_id") or not r.get("flight_id")]
+        elif scope != "all":
+            raise ValueError(f"Unknown media collection: {scope}")
+        if media_type in {"Images", "Videos"}:
+            records = [r for r in records if r.get("kind") == media_type]
+        elif media_type != "Both":
+            raise ValueError(f"Unknown media type filter: {media_type}")
         return sorted(records, key=lambda r: r.get("imported_at", ""))
 
     # Purpose: Add files.
-    def add_files(self, paths, rocket_id: str, flight_id: str) -> list[dict]:
+    def add_files(self, paths, rocket_id: str | None = None,
+                  flight_id: str | None = None) -> list[dict]:
+        if flight_id is not None and rocket_id is None:
+            raise ValueError("A flight must belong to a selected rocket.")
+        if rocket_id is not None and flight_id is None:
+            raise ValueError("Choose a flight or import the files as unassigned.")
         added = []
         for source_value in paths:
             source = Path(source_value).expanduser().resolve(strict=True)
             suffix = source.suffix.lower()
-            if suffix not in {".jpg", ".mp4"}:
-                raise ValueError("Media accepts JPG images and MP4 videos only.")
+            if suffix not in {".jpg", ".jpeg", ".png", ".webp", ".mp4"}:
+                raise ValueError("Media accepts JPG, PNG, WEBP images and MP4 videos only.")
             record_id = uuid.uuid4().hex
-            kind = "Images" if suffix == ".jpg" else "Videos"
-            folder = self.documents_dir / rocket_id / flight_id / kind
+            kind = "Videos" if suffix == ".mp4" else "Images"
+            folder = (self.documents_dir / "Unassigned" / kind if rocket_id is None
+                      else self.documents_dir / rocket_id / flight_id / kind)
             folder.mkdir(parents=True, exist_ok=True)
             target = folder / f"{record_id}{suffix}"
             shutil.copy2(source, target)
@@ -723,6 +749,7 @@ def load_settings() -> dict[str, str]:
     language = lines[0] if len(lines) > 0 else DEFAULT_SETTINGS["language"]
     appearance = lines[1] if len(lines) > 1 else DEFAULT_SETTINGS["appearance"]
     scale = lines[2] if len(lines) > 2 else DEFAULT_SETTINGS["scale"]
+    confirm_flight_data_removal = lines[3] if len(lines) > 3 else DEFAULT_SETTINGS["confirm_flight_data_removal"]
 
     if language not in TRANSLATIONS:
         language = DEFAULT_SETTINGS["language"]
@@ -730,16 +757,20 @@ def load_settings() -> dict[str, str]:
         appearance = DEFAULT_SETTINGS["appearance"]
     if scale not in ("80%", "90%", "100%", "110%", "120%"):
         scale = DEFAULT_SETTINGS["scale"]
+    if confirm_flight_data_removal not in ("Yes", "No"):
+        confirm_flight_data_removal = DEFAULT_SETTINGS["confirm_flight_data_removal"]
 
-    return {"language": language, "appearance": appearance, "scale": scale}
+    return {"language": language, "appearance": appearance, "scale": scale,
+            "confirm_flight_data_removal": confirm_flight_data_removal}
 
 
-# Purpose: Persist settings in the existing three-line Settings.txt format.
+# Purpose: Persist settings, preserving backward compatibility with older files.
 def save_settings(settings: dict[str, str]) -> None:
-    """Persist settings in the existing three-line Settings.txt format."""
+    """Persist app settings, including the dataset removal confirmation choice."""
     values = (
         settings.get("language", DEFAULT_SETTINGS["language"]),
         settings.get("appearance", DEFAULT_SETTINGS["appearance"]),
         settings.get("scale", DEFAULT_SETTINGS["scale"]),
+        settings.get("confirm_flight_data_removal", DEFAULT_SETTINGS["confirm_flight_data_removal"]),
     )
     SETTINGS_FILE.write_text("\n".join(values) + "\n", encoding="utf-8")

@@ -133,8 +133,9 @@
 
 
 from datetime import datetime
-from pathlib import Path
+import math
 import shutil
+from pathlib import Path
 
 import customtkinter as ctk
 from PIL import Image
@@ -153,6 +154,9 @@ from pal9000.support.core import (
     PDFViewer,
     PDF_VIEWER_MIN_HEIGHT,
     PDF_VIEWER_MULTI_DOCUMENT_FRACTION,
+    PDF_VIEWER_SINGLE_DOCUMENT_VIEWPORT_HEIGHT,
+    PDF_VIEWER_TOOLBAR_TOTAL_HEIGHT,
+    PDF_PAGE_VERTICAL_PADDING,
 )
 from pal9000.support.core import DatasetPlots
 from pal9000.support.core import AccordionSection, UploadDropZone
@@ -681,7 +685,7 @@ class FleetPage(ctk.CTkFrame):
             self._add_media(rocket, flight)
 
     # Purpose: Add media.
-    def _add_media(self, rocket: dict, flight: dict, extensions=(".jpg", ".mp4")):
+    def _add_media(self, rocket: dict, flight: dict, extensions=(".jpg", ".jpeg", ".png", ".webp", ".mp4")):
         paths = choose_files(self.winfo_toplevel(), "Add Media", extensions, multiple=True)
         if not paths:
             return
@@ -756,7 +760,6 @@ class FlightDetailView(ctk.CTkFrame):
         self.checklist_upload_zone = None
         self._window = self.winfo_toplevel()
         self._checklist_resize_job = None
-        self._checklist_viewer_widths = {}
         self._window_configure_binding = None
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
@@ -816,7 +819,7 @@ class FlightDetailView(ctk.CTkFrame):
         self.sections = {}
         definitions = ("Flight Data", "Checklists", "Videos", "Pictures")
         for row, title in enumerate(definitions):
-            section = AccordionSection(self.scroller, title, expanded=(row == 0))
+            section = AccordionSection(self.scroller, title, expanded=False)
             section.grid(row=row, column=0, padx=(10, 30), pady=(7, 11), sticky="ew")
             self.sections[title] = section
             if title == "Flight Data": self._populate_csv(section.content)
@@ -850,13 +853,16 @@ class FlightDetailView(ctk.CTkFrame):
                                  border_width=1, border_color=BORDER)
             panel.grid(row=row, column=0, pady=(3, 10), sticky="ew")
             panel.grid_columnconfigure(0, weight=1)
-            ctk.CTkLabel(panel, text=record["file_name"], anchor="w",
-                         font=(FONT_BODY, FONT_SIZES["body"], "bold"), text_color=TEXT).grid(
-                             row=0, column=0, padx=12, pady=(10, 4), sticky="ew")
             plot_holder = ctk.CTkFrame(panel, fg_color="transparent")
-            plot_holder.grid(row=1, column=0, padx=SPACE_2, pady=(0, SPACE_2), sticky="ew")
+            plot_holder.grid_columnconfigure(0, weight=1)
+            plot_holder.grid(row=0, column=0, padx=SPACE_2, pady=SPACE_2, sticky="ew")
             try:
-                DatasetPlots(plot_holder, record, self.data.read_rows(record)).grid(sticky="ew")
+                DatasetPlots(
+                    plot_holder,
+                    record,
+                    self.data.read_rows(record),
+                    on_remove=lambda item=record: self._delete_flight_data(item),
+                ).grid(sticky="ew")
             except Exception as error:
                 ctk.CTkLabel(plot_holder, text=f"Could not read CSV: {error}", text_color=ERROR).grid(sticky="w")
         zone = UploadDropZone(parent, "Click to choose CSV flight data, or drop it here.", self._add_csv, height=78)
@@ -875,6 +881,14 @@ class FlightDetailView(ctk.CTkFrame):
             self._refresh_section("Flight Data", self._populate_csv)
         except Exception as error: show_message(self.winfo_toplevel(), "CSV import failed", str(error), kind="error")
 
+    # Purpose: Remove a confirmed dataset from the catalog and refresh its flight section.
+    def _delete_flight_data(self, record):
+        try:
+            self.data.delete_dataset(record.get("id"))
+            self._refresh_section("Flight Data", self._populate_csv)
+        except Exception as error:
+            show_message(self.winfo_toplevel(), "Dataset not removed", str(error), kind="error")
+
     # Purpose: Populate pdfs.
     def _populate_pdfs(self, parent):
         parent.grid_columnconfigure(0, weight=1)
@@ -883,7 +897,6 @@ class FlightDetailView(ctk.CTkFrame):
         record_ids = {record["id"] for record in records}
         for record_id in set(self.pdf_viewers) - record_ids:
             self.pdf_viewers.pop(record_id).destroy()
-            self._checklist_viewer_widths.pop(record_id, None)
 
         for row, record in enumerate(records):
             viewer = self.pdf_viewers.get(record["id"])
@@ -921,17 +934,19 @@ class FlightDetailView(ctk.CTkFrame):
             if not canvas.winfo_ismapped() or canvas.winfo_height() <= 1:
                 return PDF_VIEWER_MIN_HEIGHT
             scale = self._display_scale()
-            available = canvas.winfo_height() / scale
-            # Subtract the accordion title, its padding, and the section's outer gap.
-            section_chrome = 48 + 2 * SPACE_2 + 6 + 12 + 7 + 11 + 2 + 8
-            return max(1, int(available - section_chrome))
+            target = (
+                PDF_VIEWER_SINGLE_DOCUMENT_VIEWPORT_HEIGHT / scale
+                + PDF_VIEWER_TOOLBAR_TOTAL_HEIGHT
+                + PDF_PAGE_VERTICAL_PADDING
+            )
+            return max(1, math.ceil(target))
         except Exception:
             return PDF_VIEWER_MIN_HEIGHT
 
     # Purpose: Return the active CustomTkinter scale for viewport unit conversion.
     def _display_scale(self):
         try:
-            return max(self._window._get_widget_scaling(), 0.1)
+            return max(self.scroller._get_widget_scaling(), 0.1)
         except Exception:
             return 1.0
 
@@ -967,15 +982,6 @@ class FlightDetailView(ctk.CTkFrame):
                 target_height = viewer.fit_width_viewer_height(
                     PDF_VIEWER_MULTI_DOCUMENT_FRACTION
                 )
-                viewport = viewer.scroll_area._parent_canvas
-                scale = self._display_scale()
-                current_width = max(1, round(viewport.winfo_width() / scale))
-                previous_width = self._checklist_viewer_widths.get(record_id)
-                if target_height is not None and previous_width == current_width:
-                    # Adding or removing a PDF must not reduce an existing viewer's height.
-                    target_height = max(int(viewer.cget("height")), target_height)
-                if target_height is not None:
-                    self._checklist_viewer_widths[record_id] = current_width
             if target_height is not None and abs(viewer.cget("height") - target_height) > 1:
                 viewer.configure(height=target_height)
 
@@ -1050,10 +1056,11 @@ class FlightDetailView(ctk.CTkFrame):
             ctk.CTkLabel(parent, text="No media in this section yet.", text_color=MUTED).grid(
                 row=0, column=0, padx=8, pady=10, sticky="w"
             )
-        zone = UploadDropZone(parent, f"Click to choose {kind.lower()}, or drop them here.",
+        accepted = "MP4 videos" if kind == "Videos" else "JPG, PNG or WEBP images"
+        zone = UploadDropZone(parent, f"Click to choose {accepted}, or drop them here.",
                               lambda: self._add_media(kind), height=78)
         zone.grid(row=1, column=0, pady=(5, 2), sticky="ew")
-        extensions = {".mp4"} if kind == "Videos" else {".jpg"}
+        extensions = {".mp4"} if kind == "Videos" else {".jpg", ".jpeg", ".png", ".webp"}
         self._register_drop(zone, extensions, lambda paths: self._import_media(paths, kind))
 
     # Purpose: Toggle media.
@@ -1128,7 +1135,7 @@ class FlightDetailView(ctk.CTkFrame):
 
     # Purpose: Add media.
     def _add_media(self, kind):
-        extensions = (".mp4",) if kind == "Videos" else (".jpg",)
+        extensions = (".mp4",) if kind == "Videos" else (".jpg", ".jpeg", ".png", ".webp")
         paths = choose_files(self.winfo_toplevel(), f"Add {kind}", extensions, multiple=True)
         if paths: self._import_media(paths, kind)
 

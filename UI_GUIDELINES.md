@@ -175,8 +175,9 @@ the VS Code reference informs layout and interaction only.
 
 ## Image and media galleries
 
-An imported JPG must be visible as an image preview while browsing. A solid
-blue placeholder is not an acceptable final gallery tile for a photo.
+An imported JPG, PNG, or WEBP must be visible as an image preview while
+browsing. A solid blue placeholder is not an acceptable final gallery tile for
+a photo.
 
 - Show a thumbnail in every place the app browses images: the Media page,
   rocket-level All Media view, and the flight-detail Pictures section.
@@ -199,8 +200,9 @@ blue placeholder is not an acceptable final gallery tile for a photo.
   uniform within a gallery while allowing tile heights to vary with image
   proportions. Reflow the column count as the window width changes.
 - Videos must remain identifiable as videos and must not be presented as still
-  photos. **Confirmed:** use a clearly labeled video tile; do not extract
-  preview frames or add a video-decoding dependency.
+  photos. Use a clearly labeled video tile and support real playback in the
+  integrated media viewer. Video decoding must stay isolated from the UI
+  thread; do not extract preview frames for gallery tiles.
 
 ## Typography and writing
 
@@ -312,8 +314,9 @@ Before considering a screen change complete, check that:
 - Use concise but specific action labels, such as **Add flight**, **Import
   PDF**, and **Download**, so controls remain clear without unnecessary words.
 - Show the entire photo in its thumbnail, preserve its proportions, and use a
-  neutral letterbox background. Use clearly labeled video tiles without
-  extracting preview frames.
+  neutral letterbox background. Use clearly labeled video tiles and support
+  real playback in the integrated viewer. Keep decoding off the UI thread and
+  do not extract preview frames for gallery tiles.
 
 If a genuinely new design decision is needed, choose the option that best
 follows the principles above, document it here, and keep all other project

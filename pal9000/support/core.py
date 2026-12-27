@@ -131,6 +131,7 @@
 
 
 from pathlib import Path
+import shutil
 from Translations import TRANSLATIONS
 import customtkinter as ctk
 from PIL import Image, ImageOps
@@ -138,6 +139,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 import tkinter as tk
 import math
+import bisect
 
 
 # ===== config =====
@@ -168,6 +170,7 @@ DEFAULT_SETTINGS = {
     "language": "English",
     "appearance": "Dark",
     "scale": "100%",
+    "confirm_flight_data_removal": "Yes",
 }
 
 
@@ -416,6 +419,10 @@ class MasonryGallery(ctk.CTkFrame):
         self.selected_ids = selected_ids
         self.on_toggle = on_toggle
         self.card_widgets = {}
+        self.viewer = None
+        self._gallery_content = ctk.CTkFrame(self, fg_color="transparent")
+        self._gallery_content.grid(row=1, column=0, sticky="ew")
+        self.grid_columnconfigure(0, weight=1)
         self._resize_job = None
         self._rendered_width = 0
         self.bind("<Configure>", self._schedule_render, add="+")
@@ -454,8 +461,10 @@ class MasonryGallery(ctk.CTkFrame):
             return
         self._rendered_width = viewport_width
         for child in self.winfo_children():
-            child.destroy()
+            if child not in (self._gallery_content, self.viewer):
+                child.destroy()
         self.card_widgets.clear()
+        for child in self._gallery_content.winfo_children(): child.destroy()
 
         gap = SPACE_2
         column_count = max(1, min(6, (viewport_width + gap) // 220))
@@ -463,8 +472,8 @@ class MasonryGallery(ctk.CTkFrame):
         columns = []
         column_heights = [0] * column_count
         for column in range(column_count):
-            self.grid_columnconfigure(column, weight=1, uniform="masonry")
-            frame = ctk.CTkFrame(self, fg_color="transparent")
+            self._gallery_content.grid_columnconfigure(column, weight=1, uniform="masonry")
+            frame = ctk.CTkFrame(self._gallery_content, fg_color="transparent")
             frame.grid(
                 row=0,
                 column=column,
@@ -523,7 +532,7 @@ class MasonryGallery(ctk.CTkFrame):
                         font=(FONT_BODY, FONT_SIZES["supporting"]),
                     ).pack(expand=True)
 
-            ctk.CTkLabel(
+            caption = ctk.CTkLabel(
                 card,
                 text=name,
                 text_color=TEXT,
@@ -532,7 +541,8 @@ class MasonryGallery(ctk.CTkFrame):
                 justify="left",
                 anchor="w",
                 font=(FONT_BODY, FONT_SIZES["supporting"]),
-            ).pack(fill="x", padx=SPACE_2, pady=(0, SPACE_2))
+            )
+            caption.pack(fill="x", padx=SPACE_2, pady=(0, SPACE_2))
             selected = ctk.BooleanVar(value=record.get("id") in self.selected_ids)
             ctk.CTkCheckBox(
                 card,
@@ -549,7 +559,34 @@ class MasonryGallery(ctk.CTkFrame):
                 command=lambda item=record, value=selected: self.on_toggle(item, value),
             ).place(relx=1.0, x=-SPACE_2, y=SPACE_2, anchor="ne")
             self.card_widgets[record["id"]] = (card, selected)
+            def open_viewer(_event=None, item=record):
+                self._open_viewer(item)
+                return "break"
+            for widget in (card, preview, caption):
+                widget.bind("<Double-Button-1>", open_viewer, add="+")
+            for widget in preview.winfo_children(): widget.bind("<Double-Button-1>", open_viewer, add="+")
             column_heights[column] += card_height + gap
+
+        if self.viewer is not None and self.viewer.winfo_exists() and self.viewer.records:
+            self._mark_viewing(self.viewer.records[self.viewer.index])
+
+    def _open_viewer(self, record):
+        from pal9000.support.media_viewer import MediaViewer
+        if self.viewer and self.viewer.winfo_exists(): self.viewer.destroy()
+        try:
+            from pal9000.support.stores import FleetStore
+            provider = FleetStore().rockets
+        except Exception:
+            provider = lambda: []
+        self.viewer = MediaViewer(self, self.records, self.resolve_file, provider, self._mark_viewing)
+        self.viewer.grid(row=0, column=0, sticky="ew", pady=(0, SPACE_4))
+        self.viewer.show(next((index for index, item in enumerate(self.records) if item.get("id") == record.get("id")), 0))
+
+    def _mark_viewing(self, record):
+        for item in self.records:
+            widgets = self.card_widgets.get(item.get("id"))
+            if widgets and widgets[0].winfo_exists():
+                widgets[0].configure(border_color=BLUE if item.get("id") == record.get("id") else BORDER)
 
 
 # ===== cascading_menu =====
@@ -577,6 +614,7 @@ class MenuItem:
     icon: object | None = None
     separator: bool = False
     update_title: bool = False
+    select_on_click: bool = False
 
 
 class CascadingSelector(ctk.CTkFrame):
@@ -773,12 +811,20 @@ class CascadingSelector(ctk.CTkFrame):
             if item.enabled:
                 for widget in (row, icon_label, label, shortcut, arrow):
                     if widget is not None:
-                        widget.bind(
-                            "<Button-1>",
-                            lambda _event, depth=level, node=item, source=row:
-                                self._activate(depth, node, source),
-                            add="+",
-                        )
+                        if widget is arrow and item.select_on_click:
+                            widget.bind(
+                                "<Button-1>",
+                                lambda _event, depth=level, node=item, source=row:
+                                    (self._toggle_children(depth, node, source), "break")[1],
+                                add="+",
+                            )
+                        else:
+                            widget.bind(
+                                "<Button-1>",
+                                lambda _event, depth=level, node=item, source=row:
+                                    (self._activate(depth, node, source), "break")[1],
+                                add="+",
+                            )
             rows.append(row)
             grid_row += 1
 
@@ -836,6 +882,10 @@ class CascadingSelector(ctk.CTkFrame):
 
     # Purpose: Open child menus or activate a selected menu item.
     def _activate(self, level: int, item: MenuItem, source, *, hover=False):
+        if item.select_on_click and item.command is not None and not hover:
+            self.close()
+            self.after_idle(self._run_command, item.command)
+            return
         if hover and not item.children:
             self._remove_panels(level + 1)
             return
@@ -862,6 +912,16 @@ class CascadingSelector(ctk.CTkFrame):
             if item.update_title:
                 self.set_title(item.label)
             self.close()
+
+    # Purpose: Expand or collapse a parent using its separate arrow target.
+    def _toggle_children(self, level: int, item: MenuItem, source):
+        existing = next(
+            (entry for entry in self.panels if entry["level"] == level + 1), None
+        )
+        if existing is not None and existing.get("parent") is source:
+            self._remove_panels(level + 1)
+        else:
+            self._activate(level, item, source, hover=True)
 
     # Purpose: Run a menu command after its popup closes.
     def _run_command(self, command: Callable[[], None]):
@@ -1014,7 +1074,10 @@ class CascadingSelector(ctk.CTkFrame):
 
 # ===== plot_view =====
 
-PALETTE = ("#5DADE2", "#F5B041", "#58D68D", "#EC7063", "#AF7AC5", "#48C9B0")
+PALETTE = (
+    "#5DADE2", "#F5B041", "#58D68D", "#EC7063", "#AF7AC5", "#48C9B0",
+    "#F4D03F", "#7FB3D5", "#E59866", "#BB8FCE",
+)
 
 
 # Purpose: Manage number.
@@ -1049,27 +1112,58 @@ def identify_time(columns):
 class PlotCanvas(tk.Canvas):
     # Purpose: Initialize this component and its state.
     def __init__(self, master, *, height=260, **kwargs):
-        super().__init__(master, height=height, background=theme_color(SURFACE),
+        # A 1 px requested width lets the weighted parent determine the final
+        # canvas width instead of Tk's default 400 px natural width.
+        super().__init__(master, width=1, height=height, background=theme_color(SURFACE),
                          highlightthickness=0, **kwargs)
         self.series = []
         self.title = ""
         self.x_label = "Time"
         self.view = None
         self.drag_origin = None
+        self._selection_start = None
+        self._hover_items = None
         self.bind("<Configure>", lambda _event: self.draw())
         self.bind("<Motion>", self._hover)
-        self.bind("<Leave>", lambda _event: self.delete("hover"))
-        self.bind("<ButtonPress-1>", self._start_pan)
-        self.bind("<B1-Motion>", self._pan)
-        self.bind("<MouseWheel>", self._zoom)
-        self.bind("<Button-4>", self._zoom_linux)
-        self.bind("<Button-5>", self._zoom_linux)
+        self.bind("<Leave>", lambda _event: self._hide_hover())
+        self.bind("<ButtonPress-1>", self._start_selection)
+        self.bind("<B1-Motion>", self._move_selection)
+        self.bind("<ButtonRelease-1>", self._finish_selection)
 
     # Purpose: Set series.
     def set_series(self, series, title="", x_label="Time"):
         self.series = [item for item in series if item.get("points")]
         self.title, self.x_label = title, x_label
+        self.draw()
+
+    def reset_zoom(self):
         self.view = None
+        self.draw()
+
+    def _start_selection(self, event):
+        left, top, right, bottom = getattr(self, "_plot_rect", (0, 0, 0, 0))
+        if left <= event.x <= right and top <= event.y <= bottom:
+            self._selection_start = (event.x, event.y)
+
+    def _move_selection(self, event):
+        if self._selection_start is None: return
+        left, top, right, bottom = self._plot_rect
+        x0, _y0 = self._selection_start
+        x1 = min(right, max(left, event.x))
+        self.delete("zoom-selection")
+        self.create_rectangle(x0, top, x1, bottom, outline=theme_color(BLUE), fill=theme_color(BLUE), stipple="gray25", tags="zoom-selection")
+
+    def _finish_selection(self, event):
+        if self._selection_start is None: return
+        left, top, right, bottom = self._plot_rect
+        x0, y0 = self._selection_start
+        x1, y1 = min(right, max(left, event.x)), min(bottom, max(top, event.y))
+        self._selection_start = None
+        self.delete("zoom-selection")
+        if abs(x1-x0) < 8: return
+        xmin, xmax, ymin, ymax = self._bounds_cache
+        xlo, xhi = sorted((xmin+(x0-left)/(right-left)*(xmax-xmin), xmin+(x1-left)/(right-left)*(xmax-xmin)))
+        self.view = (xlo, xhi)
         self.draw()
 
     # Purpose: Manage bounds.
@@ -1080,17 +1174,23 @@ class PlotCanvas(tk.Canvas):
         xs = [p[0] for p in all_points]
         ys = [p[1] for p in all_points]
         if self.view:
-            return self.view
+            return (self.view[0],self.view[1],min(ys),max(ys))
         return (min(xs), max(xs), min(ys), max(ys))
 
     # Purpose: Draw draw.
     def draw(self):
         self.delete("all")
-        w, h = max(100, self.winfo_width()), max(80, self.winfo_height())
-        multiple_units = len({item.get("unit", "") for item in self.series}) > 1
-        unit_count = len({item.get("unit", "") for item in self.series})
-        right_padding = 30 + max(0, unit_count - 1) * 42 if multiple_units else 24
-        left, right, top, bottom = 58, w - right_padding, 26, h - 42
+        self._hover_items=None
+        w, h = max(1, self.winfo_width()), max(80, self.winfo_height())
+        axis_count=max(1,len(self.series))
+        minimum_plot_width=max(240,int(w*.45))
+        axis_spacing=(54 if axis_count<=1 else
+                      max(36,min(54,(w-66-minimum_plot_width-20)//(axis_count-1))))
+        right_padding=24 if axis_count==1 else 20+axis_spacing*(axis_count-1)
+        left, right, top, bottom = 66, w-right_padding, 34, h-48
+        if right <= left + 32:
+            self.create_text(w/2,h/2,text="Widen the panel to view all selected Y axes",fill=theme_color(MUTED),font=(FONT_BODY,12))
+            return
         bounds = self._bounds()
         if not bounds:
             self.create_text(w/2, h/2, text="No numeric data to plot", fill=theme_color(MUTED))
@@ -1100,38 +1200,74 @@ class PlotCanvas(tk.Canvas):
         if ymax == ymin: ymax = ymin + 1
         self._plot_rect = (left, top, right, bottom)
         self._bounds_cache = (xmin, xmax, ymin, ymax)
+        axis_center=(top+bottom)/2
         self.create_text(left, 9, text=self.title, fill=theme_color(TEXT), anchor="nw", font=(FONT_BODY, 10, "bold"))
-        units = list(dict.fromkeys(item.get("unit", "") for item in self.series))
-        unit_ranges = {}
-        for unit in units:
-            unit_values = [y for item in self.series if item.get("unit", "") == unit
-                           for _, y in item["points"]]
+        axis_ranges=[]
+        for item in self.series:
+            unit_values=[y for _,y in item["points"]]
             lo, hi = min(unit_values), max(unit_values)
             if lo == hi: hi = lo + 1
-            unit_ranges[unit] = (lo, hi)
-        primary_unit = units[0] if units else ""
-        primary_min, primary_max = unit_ranges.get(primary_unit, (ymin, ymax))
-        self._unit_ranges = unit_ranges
-        self._multiple_units = len(units) > 1
-        self._axis_units = units
+            axis_ranges.append((lo,hi))
+            item["_axis_range"]=(lo,hi)
+        primary_min,primary_max=axis_ranges[0] if axis_ranges else (ymin,ymax)
         for i in range(5):
             y = top + i * (bottom-top)/4
             value = primary_max - i*(primary_max-primary_min)/4
             self.create_line(left, y, right, y, fill=theme_color(GRID))
             self.create_text(left-7, y, text=f"{value:.4g}", fill=theme_color(MUTED), anchor="e", font=(FONT_BODY, 9))
-            for unit_index, unit in enumerate(units[1:], start=1):
-                secondary_min, secondary_max = unit_ranges[unit]
-                secondary = secondary_max - i*(secondary_max-secondary_min)/4
-                self.create_text(right+4+(unit_index-1)*42, y, text=f"{secondary:.4g}", fill=theme_color(MUTED), anchor="w", font=(FONT_BODY, 9))
-            x = left + i*(right-left)/4
-            xv = xmin + i*(xmax-xmin)/4
-            self.create_line(x, top, x, bottom, fill=theme_color(GRID))
-            self.create_text(x, bottom+14, text=f"{xv:.4g}", fill=theme_color(MUTED), font=(FONT_BODY, 9))
-        self.create_text((left+right)/2, h-9, text=self.x_label, fill=theme_color(MUTED), font=(FONT_BODY, 10))
+        # Every selected channel gets its own labeled, color-matched Y axis.
+        self.create_line(left,top,left,bottom,fill=theme_color(MUTED),width=1)
+        for index,item in enumerate(self.series):
+            color=item.get("color",PALETTE[index%len(PALETTE)])
+            if index==0:
+                axis_x=left
+                self.create_text(8,axis_center,text=item["label"],fill=color,anchor="center",angle=90,font=(FONT_BODY,11,"bold"))
+                label_anchor="e"
+                label_x=left-7
+                tick_start=left-4
+                tick_end=left
+            else:
+                axis_x=right+12+(index-1)*axis_spacing
+                self.create_line(axis_x,top,axis_x,bottom,fill=theme_color(MUTED),width=1)
+                self.create_text(axis_x+axis_spacing-10,axis_center,text=item["label"],fill=color,anchor="center",angle=90,font=(FONT_BODY,11,"bold"))
+                label_anchor="w"
+                label_x=axis_x+5
+                tick_start=axis_x
+                tick_end=axis_x+4
+            axis_min,axis_max=axis_ranges[index]
+            for i in range(5):
+                y=top+i*(bottom-top)/4
+                if index>0:
+                    axis_value=axis_max-i*(axis_max-axis_min)/4
+                    self.create_text(label_x,y,text=f"{axis_value:.4g}",fill=theme_color(MUTED),anchor=label_anchor,font=(FONT_BODY,9))
+                self.create_line(tick_start,y,tick_end,y,fill=color,width=1)
+        span = xmax-xmin
+        seconds = self.view is not None and span <= 150
+        shown_span = span if seconds else span/60
+        if seconds:
+            intervals=max(4,int((right-left)//60))
+            steps=(1,2,5,10,15,20,30,60)
+        else:
+            intervals=max(4,int((right-left)//60))
+            steps=(.1,.2,.5,1,2,2.5,3,4,5,10,15,30,60)
+        step=next((value for value in steps if shown_span/value<=intervals),steps[-1])
+        tick = math.ceil((xmin if seconds else xmin/60)/step)*step
+        while tick <= (xmax if seconds else xmax/60):
+            sec = tick if seconds else tick*60
+            x = left+(sec-xmin)/span*(right-left)
+            self.create_line(x, top, x, bottom, fill=theme_color(GRID), tags="grid")
+            anchor="w" if x-left<24 else "e" if right-x<24 else "center"
+            self.create_text(x, bottom+14, text=f"{tick:g}", fill=theme_color(MUTED), anchor=anchor, font=(FONT_BODY, 9))
+            tick += step
+        self.x_label = "MET (seconds)" if seconds else "MET (minutes)"
+        self.create_text((left+right)/2, h-9, text=self.x_label, fill=theme_color(MUTED), font=(FONT_BODY, 12, "bold"))
+        if xmin <= 0 <= xmax:
+            zx = left+(0-xmin)/span*(right-left)
+            self.create_line(zx, top, zx, bottom, fill=theme_color(MUTED), dash=(2, 4), width=1, tags="zero-time")
         for index, item in enumerate(self.series):
             color = item.get("color", PALETTE[index % len(PALETTE)])
             coords = []
-            series_min, series_max = unit_ranges.get(item.get("unit", ""), (ymin, ymax))
+            series_min, series_max = item.get("_axis_range",(ymin,ymax))
             points = item["points"]
             # Keep each bucket's low and high values so large flight logs stay
             # responsive without hiding brief peaks in the rendered trace.
@@ -1147,19 +1283,20 @@ class PlotCanvas(tk.Canvas):
                         bucket[i] for i in sorted({low_index, high_index})
                     )
                 points = rendered_points
-            for x, y in points:
-                coords.extend((left+(x-xmin)/(xmax-xmin)*(right-left),
-                               bottom-(y-series_min)/(series_max-series_min)*(bottom-top)))
-            if len(coords) >= 4:
-                self.create_line(*coords, fill=color, width=2, smooth=False, tags=(f"series{index}",))
-            elif len(coords) == 2:
-                self.create_oval(coords[0]-3, coords[1]-3, coords[0]+3, coords[1]+3, fill=color, outline="")
-        if units:
-            self.create_text(4, (top+bottom)/2, text=primary_unit or "Y", fill=theme_color(MUTED),
-                             anchor="w", angle=90, font=(FONT_BODY, 9))
-        for unit_index, unit in enumerate(units[1:], start=1):
-            self.create_text(w-4-(unit_index-1)*12, (top+bottom)/2, text=unit or f"Y{unit_index+1}", fill=theme_color(MUTED),
-                             anchor="e", angle=90, font=(FONT_BODY, 9))
+            mapped = [(left+(x-xmin)/(xmax-xmin)*(right-left), bottom-(y-series_min)/(series_max-series_min)*(bottom-top)) for x,y in points]
+            # Liang–Barsky segment clipping keeps every rendered endpoint inside axes.
+            for (ax,ay),(bx,by) in zip(mapped,mapped[1:]):
+                dx,dy=bx-ax,by-ay; u0,u1=0.0,1.0; accepted=True
+                for p,q in ((-dx,ax-left),(dx,right-ax),(-dy,ay-top),(dy,bottom-ay)):
+                    if p==0:
+                        if q<0: accepted=False; break
+                    else:
+                        ratio=q/p
+                        if p<0: u0=max(u0,ratio)
+                        else: u1=min(u1,ratio)
+                        if u0>u1: accepted=False; break
+                if accepted:
+                    self.create_line(ax+u0*dx,ay+u0*dy,ax+u1*dx,ay+u1*dy,fill=color,width=2,tags=(f"series{index}","clipped-trace"))
 
     # Purpose: Start pan.
     def _start_pan(self, event):
@@ -1199,38 +1336,77 @@ class PlotCanvas(tk.Canvas):
 
     # Purpose: Manage hover.
     def _hover(self, event):
-        self.delete("hover")
-        if not self.series or not getattr(self, "_bounds_cache", None): return
+        if not self.series or not getattr(self, "_bounds_cache", None):
+            self._hide_hover()
+            return
         left, top, right, bottom = self._plot_rect
-        if not (left <= event.x <= right and top <= event.y <= bottom): return
+        if not (left <= event.x <= right and top <= event.y <= bottom):
+            self._hide_hover()
+            return
         xmin, xmax, ymin, ymax = self._bounds_cache
         target_x = xmin+(event.x-left)/(right-left)*(xmax-xmin)
         nearest = None
         for index, item in enumerate(self.series):
-            point = min(item["points"], key=lambda p: abs(p[0]-target_x))
+            xs = item.setdefault("_xs", [p[0] for p in item["points"]])
+            pos = bisect.bisect_left(xs, target_x)
+            sample_index = min((max(0, pos-1), min(len(xs)-1, pos)), key=lambda i: abs(xs[i]-target_x))
+            point = item["points"][sample_index]
             px = left+(point[0]-xmin)/(xmax-xmin)*(right-left)
-            unit_min, unit_max = self._unit_ranges.get(item.get("unit", ""), (ymin, ymax))
+            unit_min, unit_max = item.get("_axis_range",(ymin,ymax))
             py = bottom-(point[1]-unit_min)/(unit_max-unit_min)*(bottom-top)
             dist = (px-event.x)**2+(py-event.y)**2
             if nearest is None or dist < nearest[0]:
                 nearest = (dist, point, px, py, item)
-        if nearest and nearest[0] < 2500:
-            _, point, px, py, item = nearest
-            self.create_oval(px-4, py-4, px+4, py+4, fill=item.get("color", PALETTE[0]), outline="white", tags="hover")
-            x_unit = split_column(self.x_label)[1]
-            y_unit = item.get("unit", "")
-            self.create_text(min(right-4, px+8), max(top+10, py-10),
-                             text=f"{item['label']}\nX: {point[0]:.5g} {x_unit}\nY: {point[1]:.5g} {y_unit}",
-                             fill=theme_color(TEXT), anchor="nw", font=(FONT_BODY, 10), tags="hover")
+        if not nearest or nearest[0] >= 2500:
+            self._hide_hover()
+            return
+        _,point,px,py,item=nearest
+        color=item.get("color",PALETTE[0])
+        tip=f"{item['label']}: {point[1]:.5g} {item.get('unit','')}\nMET: {point[0]:.1f} s ({point[0]/60:.2f} min)"
+        tip_width=max(80,right-left-20)
+        if self._hover_items is None:
+            marker=self.create_oval(0,0,0,0,fill=color,outline="white",state="hidden",tags="hover-marker")
+            background=self.create_rectangle(0,0,0,0,fill=theme_color(SURFACE),outline=theme_color(BORDER),width=1,state="hidden",tags="hover-background")
+            text=self.create_text(0,0,text="",width=tip_width,fill=theme_color(TEXT),anchor="nw",font=(FONT_BODY,12),state="hidden",tags="hover-tooltip")
+            self._hover_items=(marker,background,text)
+        marker,background,text=self._hover_items
+        self.coords(marker,px-4,py-4,px+4,py+4)
+        self.itemconfigure(marker,fill=color,state="normal")
+        self.itemconfigure(text,text=tip,width=tip_width,anchor="nw",state="normal")
+        self.coords(text,px+22,py+12)
+        box=self.bbox(text)
+        if box and box[2]>right-6:
+            self.itemconfigure(text,anchor="ne")
+            self.coords(text,px-22,py+12)
+            box=self.bbox(text)
+        if box:
+            dx=max(left+6-box[0],min(0,right-6-box[2]))
+            dy=max(top+6-box[1],min(0,bottom-6-box[3]))
+            if dx or dy:
+                self.move(text,dx,dy)
+                box=self.bbox(text)
+            self.coords(background,box[0]-5,box[1]-4,box[2]+5,box[3]+4)
+            self.itemconfigure(background,state="normal")
+        else:
+            self.itemconfigure(background,state="hidden")
+        self.tag_raise(marker)
+        self.tag_raise(background)
+        self.tag_raise(text)
+
+    def _hide_hover(self):
+        if self._hover_items is None: return
+        for item in self._hover_items:
+            self.itemconfigure(item,state="hidden")
 
 
 class DatasetPlots(ctk.CTkFrame):
-    """Checkbox-controlled overlay plot and one always-on plot per CSV column."""
+    """One telemetry plot and an independent all-channel statistics table."""
 
     # Purpose: Initialize this component and its state.
-    def __init__(self, master, record, rows):
+    def __init__(self, master, record, rows, *, on_remove=None):
         super().__init__(master, fg_color="transparent")
         self.record, self.rows = record, rows
+        self.on_remove = on_remove
         self.columns = record.get("columns", [])
         if rows and not any(column in rows[0] for column in self.columns if column):
             self.columns = list(rows[0])
@@ -1245,11 +1421,28 @@ class DatasetPlots(ctk.CTkFrame):
         top.grid(row=0, column=0, pady=(0, 9), sticky="ew")
         top.grid_columnconfigure(0, weight=1)
         chooser = ctk.CTkFrame(top, fg_color="transparent")
-        chooser.grid(row=0, column=0, padx=10, pady=8, sticky="ew")
-        ctk.CTkLabel(chooser, text="Main plot", font=("Aptos", 15, "bold")).pack(anchor="w")
-        self.main_plot = PlotCanvas(top, height=300)
-        self.main_plot.grid(row=1, column=0, padx=8, pady=(0, 9), sticky="ew")
+        chooser.grid(row=1, column=0, padx=SPACE_3, pady=(30, SPACE_2), sticky="ew")
+        chooser.grid_columnconfigure(0, weight=1)
+        self._checkbox_container=chooser
+        self._chooser=chooser
+        action_row=ctk.CTkFrame(top,fg_color="transparent")
+        action_row.grid(row=0,column=0,padx=SPACE_3,pady=(SPACE_2,0),sticky="ew")
+        action_row.grid_columnconfigure(0,weight=1)
+        ctk.CTkLabel(action_row,text=record.get("file_name","Flight data"),font=(FONT_BODY,FONT_SIZES["body"],"bold"),text_color=TEXT,anchor="w").grid(row=0,column=0,sticky="w",padx=(0,SPACE_3))
+        self.download_button=ctk.CTkButton(action_row,text="",image=icon_image("download",18),width=36,height=36,corner_radius=6,fg_color=BLUE,hover_color=BLUE_HOVER,command=self._download_dataset)
+        self.download_button.grid(row=0,column=1,padx=(0,SPACE_1))
+        self._set_tooltip(self.download_button,"Download complete CSV")
+        self.remove_button=ctk.CTkButton(action_row,text="",image=icon_image("trash",18),width=36,height=36,corner_radius=6,fg_color=BLUE,hover_color=BLUE_HOVER,command=self._confirm_remove,state="normal" if on_remove else "disabled")
+        self.remove_button.grid(row=0,column=2,padx=(0,SPACE_1))
+        self._set_tooltip(self.remove_button,"Remove dataset from this visualization")
+        self._expanded=True
+        self.collapse_button=ctk.CTkButton(action_row,text="",image=icon_image("chevron",18),width=36,height=36,corner_radius=6,fg_color=BLUE,hover_color=BLUE_HOVER,command=self._toggle_dataset)
+        self.collapse_button.grid(row=0,column=3)
+        self._set_tooltip(self.collapse_button,"Collapse dataset")
         self.series = {}
+        self.checkbox_widgets=[]
+        self._checkbox_columns=0
+        self._checkbox_layout_job=None
         for index, column in enumerate(c for c in self.columns if c != self.time_column):
             name, unit = split_column(column)
             points = []
@@ -1261,40 +1454,232 @@ class DatasetPlots(ctk.CTkFrame):
             if not points: continue
             variable = ctk.BooleanVar(value=(index == 0))
             self.vars[column] = variable
-            ctk.CTkCheckBox(chooser, text=f"{name} ({unit})" if unit else name,
-                            variable=variable, command=self._update_main).pack(side="left", padx=(0, 12), pady=4)
+            checkbox=ctk.CTkCheckBox(chooser,text=f"{name} ({unit})" if unit else name,variable=variable,command=self._update_main)
+            self.checkbox_widgets.append((checkbox,variable))
+        self._layout_checkbox_controls()
+        chooser.bind("<Configure>",self._schedule_checkbox_layout,add="+")
+        controls = ctk.CTkFrame(top, fg_color="transparent")
+        controls.grid(row=2,column=0,padx=SPACE_3,pady=(0,SPACE_1),sticky="e")
+        self._plot_controls=controls
+        ctk.CTkButton(controls,text="Reset zoom",width=90,height=28,fg_color=BLUE,hover_color=BLUE_HOVER,command=lambda:self.main_plot.reset_zoom()).pack(side="right")
+        self.main_plot = PlotCanvas(top, height=920)
+        self.main_plot.grid(row=3, column=0, padx=SPACE_2, pady=(0, SPACE_3), sticky="ew")
+        stats = ctk.CTkFrame(self, fg_color=SURFACE, corner_radius=8)
+        stats.grid(row=1,column=0,sticky="ew",pady=(0,8))
+        self._statistics=stats
+        stats.grid_columnconfigure(0,weight=1)
+        headers=("Measurement","Minimum","Min. MET","Maximum","Max. MET","Average")
+        widths=(1.35,1.0,1.25,1.0,1.25,1.15)
+        for col,(label,weight) in enumerate(zip(headers,widths)):
+            stats.grid_columnconfigure(col,weight=int(weight*100),uniform="statistics")
+            ctk.CTkLabel(stats,text=label,text_color=MUTED,font=(FONT_BODY,FONT_SIZES["supporting"],"bold"),anchor="w").grid(row=0,column=col,padx=SPACE_2,pady=(SPACE_3,SPACE_2),sticky="ew")
+        self.stat_rows={}
+        for row_index,column in enumerate((c for c in self.columns if c!=self.time_column),1):
+            vals=[]
+            for row in rows:
+                t,v=_number(row.get(self.time_column)),_number(row.get(column))
+                if t is not None and v is not None: vals.append((t,v))
+            name,unit=split_column(column)
+            if vals:
+                minimum=min(vals,key=lambda p:p[1]); maximum=max(vals,key=lambda p:p[1]); average=sum(v for _,v in vals)/len(vals)
+                cells=(name,f"{minimum[1]:.5g} {unit}",f"{minimum[0]:.1f} s ({minimum[0]/60:.2f} min)",f"{maximum[1]:.5g} {unit}",f"{maximum[0]:.1f} s ({maximum[0]/60:.2f} min)",f"{average:.5g} {unit}")
+            else:
+                cells=(name,"—","—","—","—","—")
+            row_frame=ctk.CTkFrame(stats,fg_color="transparent",corner_radius=5)
+            row_frame.grid(row=row_index,column=0,columnspan=6,padx=SPACE_1,pady=SPACE_1,sticky="ew")
+            for col,weight in enumerate(widths): row_frame.grid_columnconfigure(col,weight=int(weight*100),uniform="statistics-row")
+            row_cells=[]
+            for col,value in enumerate(cells):
+                cell=ctk.CTkLabel(row_frame,text=value,text_color=TEXT,anchor="w",font=(FONT_BODY,FONT_SIZES["supporting"]),corner_radius=0)
+                cell.grid(row=0,column=col,padx=SPACE_2,pady=SPACE_2,sticky="ew")
+                row_cells.append(cell)
+            self.stat_rows[column]=(row_frame,row_cells)
+        valid_times=[_number(row.get(self.time_column)) for row in rows]
+        valid_times=[v for v in valid_times if v is not None]
+        intervals=[b-a for a,b in zip(valid_times,valid_times[1:]) if b>a]
+        irregular=False
+        if len(intervals)>=3:
+            ordered=sorted(intervals); median=ordered[len(ordered)//2]
+            irregular=sum(abs(v-median)>max(0.25,median*0.25) for v in intervals)/len(intervals)>0.1
+        else:
+            median=sorted(intervals)[len(intervals)//2] if intervals else None
+        duration=int(max(valid_times)-min(valid_times)) if valid_times else 0
+        acc_names={split_column(c)[0].casefold():c for c in self.columns if split_column(c)[0].casefold() in {"accx","accy","accz"}}
+        accel_parts=[]
+        for axis in ("AccX","AccY","AccZ"):
+            column=acc_names.get(axis.casefold())
+            vals=[] if column is None else [(t,v) for t,v in ((_number(row.get(self.time_column)),_number(row.get(column))) for row in rows) if t is not None and v is not None]
+            if vals:
+                peak=max(vals,key=lambda p:p[1])
+                accel_parts.append(f"{axis} max: {peak[1]:.3f} m/s² | {peak[1]/9.80665:.2f} G | {peak[0]:.1f} s ({peak[0]/60:.2f} min)")
+            else:
+                accel_parts.append(f"{axis}: no valid data")
+        if len(acc_names)==3:
+            resultant=[]
+            for row in rows:
+                t=_number(row.get(self.time_column)); axes=[_number(row.get(acc_names[k])) for k in ("accx","accy","accz")]
+                if t is not None and all(v is not None for v in axes): resultant.append((t,math.sqrt(sum(v*v for v in axes))))
+            if resultant:
+                peak=max(resultant,key=lambda p:p[1]); accel_parts.append(f"Resultant max: {peak[1]:.3f} m/s² | {peak[1]/9.80665:.2f} G | {peak[0]:.1f} s ({peak[0]/60:.2f} min)")
+            else:
+                accel_parts.append("Resultant: no synchronized valid samples")
+        else:
+            accel_parts.append("Resultant: three axes not available")
+        last_measurement_row=len([c for c in self.columns if c!=self.time_column])+1
+        ctk.CTkLabel(stats,text="Acceleration / G",text_color=TEXT,anchor="w",font=(FONT_BODY,FONT_SIZES["supporting"],"bold")).grid(row=last_measurement_row,column=0,columnspan=6,padx=SPACE_3,pady=(SPACE_2,SPACE_1),sticky="w")
+        accel_row=last_measurement_row+1
+        self._accel_container=ctk.CTkFrame(stats,fg_color="transparent")
+        self._accel_container.grid(row=accel_row,column=0,columnspan=6,padx=SPACE_3,pady=SPACE_1,sticky="ew")
+        self._accel_labels=[]
+        for part in accel_parts:
+            label=ctk.CTkLabel(self._accel_container,text=part,text_color=MUTED,anchor="w",font=(FONT_BODY,FONT_SIZES["supporting"]))
+            self._accel_labels.append(label)
+        rate_text=f"     Estimated sampling: {1/median:.2f} Hz" if median and median>0 else ""
+        info=ctk.CTkLabel(stats,text=f"Dataset information     Flight duration: {duration//60} min {duration%60} s     Total data points: {len(valid_times)}"+rate_text+("     (Sampling intervals appear irregular.)" if irregular else ""),text_color=MUTED,anchor="w",font=(FONT_BODY,FONT_SIZES["supporting"]))
+        info.grid(row=accel_row+1,column=0,columnspan=6,padx=SPACE_3,pady=(SPACE_2,SPACE_3),sticky="w")
+        self._dataset_info_label=info
+        self._accel_columns=0
+        self._accel_wraplength=0
+        self._dataset_info_wraplength=0
+        stats.bind("<Configure>",self._resize_summary_text,add="+")
+        self.after_idle(self._resize_summary_text)
         self._update_main()
-        small = ctk.CTkFrame(self, fg_color="transparent")
-        small.grid(row=1, column=0, sticky="ew")
-        small.grid_columnconfigure(0, weight=1)
-        row_index = 0
-        for column, item in self.series.items():
-            if not item["points"]: continue
-            name, unit = split_column(column)
-            panel = ctk.CTkFrame(small, fg_color=SURFACE, corner_radius=8)
-            panel.grid(row=row_index, column=0, pady=(0, 9), sticky="ew")
-            panel.grid_columnconfigure(0, weight=1)
-            ctk.CTkLabel(panel, text=f"{name} ({unit})" if unit else name,
-                         font=("Aptos", 14, "bold"), anchor="w").grid(row=0, column=0, padx=10, pady=(8, 0), sticky="w")
-            plot = PlotCanvas(panel, height=190)
-            plot.grid(row=1, column=0, padx=8, sticky="ew")
-            plot.set_series([item], title=f"{len(item['points'])} points", x_label=self.time_label)
-            values = [y for _, y in item["points"]]
-            ctk.CTkLabel(panel, text=f"Minimum: {min(values):.5g} {unit}     Maximum: {max(values):.5g} {unit}",
-                         text_color=MUTED, anchor="w").grid(row=2, column=0, padx=10, pady=(3, 8), sticky="w")
-            row_index += 1
 
     # Purpose: Update main.
     def _update_main(self):
         selected = [item for col, item in self.series.items() if col in self.vars and self.vars[col].get()]
         self.main_plot.set_series(selected, title="Selected measurements", x_label=self.time_label)
+        for column,(row_frame,cells) in self.stat_rows.items():
+            color=BLUE if self.vars.get(column) and self.vars[column].get() else "transparent"
+            row_frame.configure(fg_color=color)
+            for cell in cells: cell.configure(fg_color="transparent")
+
+    def _toggle_dataset(self):
+        self._expanded=not self._expanded
+        widgets=(self._chooser,self._plot_controls,self.main_plot,self._statistics)
+        if self._expanded:
+            for widget in widgets: widget.grid()
+        else:
+            for widget in widgets: widget.grid_remove()
+        self.collapse_button.configure(image=icon_image("chevron",18,rotated=not self._expanded))
+        self._set_tooltip(self.collapse_button,"Collapse dataset" if self._expanded else "Expand dataset")
+
+    def _resize_summary_text(self, _event=None):
+        width=max(160,self._statistics.winfo_width()-2*SPACE_3)
+        columns=max(1,min(4,width//300))
+        if columns!=self._accel_columns:
+            for col in range(max(columns,self._accel_columns)):
+                self._accel_container.grid_columnconfigure(col,weight=1 if col<columns else 0,uniform="acceleration-summary" if col<columns else "")
+            for index,label in enumerate(self._accel_labels):
+                label.grid(row=index//columns,column=index%columns,padx=SPACE_2,pady=SPACE_1,sticky="ew")
+            self._accel_columns=columns
+        wraplength=max(180,width//columns-2*SPACE_2)
+        if wraplength!=self._accel_wraplength:
+            for label in self._accel_labels: label.configure(wraplength=wraplength)
+            self._accel_wraplength=wraplength
+        if width!=self._dataset_info_wraplength:
+            self._dataset_info_label.configure(wraplength=width)
+            self._dataset_info_wraplength=width
+
+    def _schedule_checkbox_layout(self, _event=None):
+        if self._checkbox_layout_job:
+            try: self.after_cancel(self._checkbox_layout_job)
+            except Exception: pass
+        self._checkbox_layout_job=self.after_idle(self._layout_checkbox_controls)
+
+    def _layout_checkbox_controls(self):
+        self._checkbox_layout_job=None
+        if not self.checkbox_widgets: return
+        available=max(1,self._checkbox_container.winfo_width()-2*SPACE_3)
+        largest=max(widget.winfo_reqwidth() for widget,_ in self.checkbox_widgets)
+        columns=max(1,min(len(self.checkbox_widgets),available//max(1,largest+SPACE_3)))
+        for widget,_ in self.checkbox_widgets: widget.grid_forget()
+        for col in range(max(columns,self._checkbox_columns)):
+            self._checkbox_container.grid_columnconfigure(col,weight=1 if col<columns else 0,uniform="telemetry-checkboxes" if col<columns else "")
+        self._checkbox_columns=columns
+        for index,(widget,_) in enumerate(self.checkbox_widgets):
+            widget.grid(row=index//columns,column=index%columns,padx=(0,SPACE_2),pady=SPACE_1,sticky="w")
+
+    def _set_tooltip(self, widget, message):
+        widget._tooltip_message=message
+        if getattr(widget,"_tooltip_bound",False): return
+        widget._tooltip_bound=True
+        widget._tooltip_job=None
+        widget._tooltip_window=None
+        def enter(_event):
+            try: widget._tooltip_job=widget.after(550,show)
+            except Exception: pass
+        def leave(_event):
+            if widget._tooltip_job:
+                try: widget.after_cancel(widget._tooltip_job)
+                except Exception: pass
+                widget._tooltip_job=None
+            if widget._tooltip_window is not None:
+                try: widget._tooltip_window.destroy()
+                except Exception: pass
+                widget._tooltip_window=None
+        def show():
+            if not widget.winfo_exists(): return
+            popup=ctk.CTkToplevel(widget.winfo_toplevel())
+            popup.overrideredirect(True)
+            popup.attributes("-topmost",True)
+            label=ctk.CTkLabel(popup,text=widget._tooltip_message,fg_color=SURFACE,text_color=TEXT,corner_radius=5,padx=SPACE_2,pady=SPACE_1)
+            label.pack()
+            popup.update_idletasks()
+            popup.geometry(f"+{widget.winfo_rootx()}+{widget.winfo_rooty()+widget.winfo_height()+SPACE_1}")
+            widget._tooltip_window=popup
+        widget.bind("<Enter>",enter,add="+")
+        widget.bind("<Leave>",leave,add="+")
+
+    def _confirm_remove(self):
+        if self.on_remove is None: return
+        from pal9000.dialogs.common import confirm_dataset_removal
+        if confirm_dataset_removal(self.winfo_toplevel(),self.record.get("file_name","dataset.csv")):
+            self.on_remove()
+
+    def _download_directory(self):
+        if __import__("os").name=="nt":
+            try:
+                import ctypes
+                folder_id=ctypes.c_byte*16
+                guid=folder_id.from_buffer_copy(bytes.fromhex("90e24d373f126545916439c4925e467b"))
+                # FOLDERID_Downloads in Windows GUID byte layout.
+                path_ptr=ctypes.c_void_p()
+                result=ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid),0,None,ctypes.byref(path_ptr))
+                if result==0 and path_ptr.value:
+                    folder=Path(ctypes.wstring_at(path_ptr.value))
+                    ctypes.windll.ole32.CoTaskMemFree(path_ptr)
+                    return folder
+            except Exception: pass
+        return Path.home()/"Downloads"
+
+    def _download_dataset(self):
+        from pal9000.dialogs.common import choose_save_path, show_message
+        try:
+            from pal9000.support.stores import FlightDataStore
+            source=FlightDataStore().resolve_file(self.record)
+            target_value=choose_save_path(
+                self.winfo_toplevel(),"Save flight data CSV",
+                Path(self.record.get("file_name",source.name)).name,".csv",
+                initial_dir=self._download_directory(),preserve_user_extension=True,
+            )
+            if not target_value: return
+            target=Path(target_value).expanduser().resolve()
+            if target==source.resolve():
+                show_message(self.winfo_toplevel(),"CSV not exported","Choose a different path so the managed source file remains untouched.",kind="error")
+                return
+            shutil.copy2(source,target)
+            show_message(self.winfo_toplevel(),"CSV exported",f"Complete CSV data copied to {target}")
+        except Exception as error:
+            show_message(self.winfo_toplevel(),"CSV download failed",str(error),kind="error")
 
 
 # ===== pdf_viewer =====
 
-PDF_VIEWER_MIN_HEIGHT = 480
-PDF_VIEWER_MIN_PAGE_AREA_HEIGHT = 400
-PDF_VIEWER_MULTI_DOCUMENT_FRACTION = 0.40
+PDF_VIEWER_MIN_HEIGHT = 500
+PDF_VIEWER_MIN_PAGE_AREA_HEIGHT = 150
+PDF_VIEWER_MULTI_DOCUMENT_FRACTION = 1 / 3
+PDF_VIEWER_SINGLE_DOCUMENT_VIEWPORT_HEIGHT = 1320
 PDF_VIEWER_TOOLBAR_TOTAL_HEIGHT = 36 + 2 * SPACE_1
 PDF_PAGE_VERTICAL_PADDING = 2 * SPACE_2
 
@@ -1310,6 +1695,7 @@ class PDFViewer(ctk.CTkFrame):
     # Purpose: Initialize this component and its state.
     def __init__(self, master, *, on_delete=None, on_download=None, **kwargs):
         super().__init__(master, **kwargs)
+        self.grid_propagate(False)
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
@@ -1426,17 +1812,17 @@ class PDFViewer(ctk.CTkFrame):
             if ratio is None:
                 return None
 
-            widget_scale = max(self._apply_widget_scaling(1), 0.1)
+            display_scale = max(self._apply_widget_scaling(1), 0.1)
             available_width = max(
-                1, viewport.winfo_width() - round(2 * SPACE_2 * widget_scale)
+                1, viewport.winfo_width() - round(2 * SPACE_2 * display_scale)
             )
             visible_fraction = min(1.0, max(0.0, visible_fraction))
             required_page_height = available_width * ratio * visible_fraction
             page_area_height = max(
-                PDF_VIEWER_MIN_PAGE_AREA_HEIGHT * widget_scale,
+                PDF_VIEWER_MIN_PAGE_AREA_HEIGHT * display_scale,
                 required_page_height,
             )
-            logical_view_height = page_area_height / widget_scale
+            logical_view_height = page_area_height / display_scale
             return math.ceil(
                 logical_view_height
                 + PDF_PAGE_VERTICAL_PADDING

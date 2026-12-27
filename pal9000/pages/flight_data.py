@@ -111,7 +111,7 @@ class FlightDataPage(ctk.CTkFrame):
         plot_holder = ctk.CTkFrame(self.body, fg_color="transparent")
         plot_holder.grid_columnconfigure(0, weight=1)
         try:
-            plots = DatasetPlots(plot_holder, record, self.store.read_rows(record))
+            plots = DatasetPlots(plot_holder, record, self.store.read_rows(record), on_remove=lambda: self._remove_view(record))
             plots.grid(row=0, column=0, sticky="ew")
         except Exception as error:
             plot_holder.destroy()
@@ -122,10 +122,24 @@ class FlightDataPage(ctk.CTkFrame):
             if child is not plot_holder:
                 child.destroy()
         self.selected = (rocket, flight, record)
-        title = ctk.CTkLabel(self.body, text=f"{rocket['name']}  /  {flight['name']}  /  {record['file_name']}",
+        title = ctk.CTkLabel(self.body, text=f"{rocket['name']}  /  {flight['name']}",
                              font=("Aptos", 16, "bold"), text_color=TEXT, anchor="w")
         title.grid(row=0, column=0, padx=2, pady=(3, 10), sticky="ew")
         plot_holder.grid(row=1, column=0, sticky="ew")
+
+    def _remove_view(self, record):
+        # DatasetPlots calls this only after the existing confirmation dialog
+        # accepts. Remove the registry entry first so startup cannot restore it.
+        try:
+            self.store.delete_dataset(record.get("id"))
+        except Exception as error:
+            show_message(self.winfo_toplevel(), "Dataset not removed", str(error), kind="error")
+            return
+        if self.selected and self.selected[2].get("id") == record.get("id"):
+            self.selected = None
+            for child in self.body.winfo_children(): child.destroy()
+            self.empty = ctk.CTkLabel(self.body, text="Dataset removed from this view. The CSV remains stored.", text_color=MUTED)
+            self.empty.grid(row=0,column=0,padx=10,pady=20,sticky="w")
 
     # Purpose: Refresh refresh.
     def refresh(self):

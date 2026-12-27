@@ -46,7 +46,7 @@ from pathlib import Path
 from tkinter import filedialog
 
 import customtkinter as ctk
-from pal9000.support.core import ERROR, PAGE_GUTTER
+from pal9000.support.core import ERROR, PAGE_GUTTER, BLUE, BLUE_HOVER, TEXT, MUTED
 
 class MessageDialog(ctk.CTkToplevel):
     # Purpose: Initialize this component and its state.
@@ -155,6 +155,66 @@ def ask_yes_no(parent, title: str, message: str,
     return dialog.result
 
 
+class DatasetRemovalDialog(ctk.CTkToplevel):
+    """First confirmation for removing a CSV panel from the current view."""
+    def __init__(self, parent, filename: str):
+        super().__init__(parent)
+        self.title("Remove flight data")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.result = False
+        self.skip_future = False
+        self.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            self,
+            text=f"Are you sure you want to remove {filename} from the Flight Data visualization?\n\nThe stored CSV file will remain untouched.",
+            text_color=TEXT, wraplength=440, justify="left",
+        ).grid(row=0, column=0, padx=PAGE_GUTTER, pady=(PAGE_GUTTER, 12), sticky="ew")
+        self.skip_var = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            self, text="Don't show this confirmation again", variable=self.skip_var,
+            text_color=MUTED,
+        ).grid(row=1, column=0, padx=PAGE_GUTTER, pady=(0, 14), sticky="w")
+        buttons=ctk.CTkFrame(self,fg_color="transparent")
+        buttons.grid(row=2,column=0,padx=PAGE_GUTTER,pady=(0,PAGE_GUTTER),sticky="e")
+        ctk.CTkButton(buttons,text="Cancel",fg_color="transparent",border_width=1,border_color=BLUE,text_color=TEXT,hover_color=BLUE_HOVER,command=self.destroy).grid(row=0,column=0,padx=(0,8))
+        ctk.CTkButton(buttons,text="Remove",fg_color=BLUE,hover_color=BLUE_HOVER,command=self._accept).grid(row=0,column=1)
+        self.bind("<Escape>",lambda _event:self.destroy())
+        self.bind("<Return>",lambda _event:self._accept())
+        self.grab_set()
+        self.update_idletasks()
+        width,height=max(440,self.winfo_reqwidth()),self.winfo_reqheight()
+        x=parent.winfo_rootx()+(parent.winfo_width()-width)//2
+        y=parent.winfo_rooty()+(parent.winfo_height()-height)//2
+        self.geometry(f"{width}x{height}+{max(0,x)}+{max(0,y)}")
+
+    def _accept(self):
+        self.result=True
+        self.skip_future=self.skip_var.get()
+        self.destroy()
+
+
+def confirm_dataset_removal(parent, filename: str) -> bool:
+    """Run one removal confirmation and persist future opt-out."""
+    app=parent.winfo_toplevel()
+    settings=getattr(app,"settings",{})
+    if settings.get("confirm_flight_data_removal","Yes") != "Yes":
+        return True
+    first=DatasetRemovalDialog(parent,filename)
+    parent.wait_window(first)
+    if not first.result:
+        return False
+    if first.skip_future:
+        settings["confirm_flight_data_removal"]="No"
+        try:
+            from pal9000.support.stores import save_settings
+            save_settings(settings)
+        except OSError:
+            settings["confirm_flight_data_removal"]="Yes"
+            show_message(parent,"Settings could not be saved","The confirmation preference could not be saved. Both confirmations will remain enabled.",kind="error")
+    return True
+
+
 # Purpose: Ask for text.
 def ask_text(parent, title: str, prompt: str) -> str | None:
     dialog = TextPrompt(parent, title, prompt)
@@ -226,10 +286,11 @@ def choose_files(parent, title: str, extensions: tuple[str, ...], *, multiple: b
 
 
 # Purpose: Open the standard Windows Save As dialog.
-def choose_save_path(parent, title: str, initial_name: str, extension: str):
+def choose_save_path(parent, title: str, initial_name: str, extension: str, *, initial_dir=None,
+                     preserve_user_extension: bool = False):
     """Open the standard Windows Save As dialog."""
     extension = extension if extension.startswith(".") else f".{extension}"
-    selected_path = filedialog.asksaveasfilename(
+    options = dict(
         parent=parent,
         title=title,
         initialfile=initial_name,
@@ -239,11 +300,16 @@ def choose_save_path(parent, title: str, initial_name: str, extension: str):
             ("All files", "*.*"),
         ],
     )
+    if initial_dir is not None:
+        options["initialdir"] = str(initial_dir)
+    selected_path = filedialog.asksaveasfilename(**options)
     if not selected_path:
         return None
     path = Path(selected_path)
-    if path.suffix.casefold() != extension.casefold():
+    if not preserve_user_extension and path.suffix.casefold() != extension.casefold():
         path = path.with_suffix(extension) if path.suffix else path.with_name(path.name + extension)
+    elif not path.suffix:
+        path = path.with_name(path.name + extension)
     return str(path)
 
 
