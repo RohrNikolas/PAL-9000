@@ -112,6 +112,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 import csv
+import os
 import re
 from Translations import TRANSLATIONS
 from pal9000.support.core import (
@@ -423,6 +424,30 @@ class FlightDataStore:
         if flight_id is not None:
             records = [r for r in records if r.get("flight_id") == flight_id]
         return sorted(records, key=lambda r: r.get("imported_at", ""))
+
+    def add_recording(self, name, rocket_id, flight_id, columns, rows):
+        """Finalize time-series rows in the normal managed flight-data catalog."""
+        name = Path(name.strip()).name
+        if not name or name in (".", ".."):
+            raise ValueError("Enter a dataset name.")
+        if not name.lower().endswith(".csv"):
+            name += ".csv"
+        record_id = uuid.uuid4().hex
+        folder = self.documents_dir / rocket_id / flight_id
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"{record_id}.csv"
+        with target.open("x", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(columns)
+            writer.writerows(rows)
+            stream.flush()
+            os.fsync(stream.fileno())
+        record = {"id": record_id, "rocket_id": rocket_id, "flight_id": flight_id,
+                  "file_name": name, "file_path": target.relative_to(APP_ROOT).as_posix(),
+                  "columns": list(columns), "row_count": len(rows),
+                  "imported_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+        self._append(record)
+        return record
 
     # Purpose: Add files.
     def add_files(self, paths, rocket_id: str, flight_id: str) -> list[dict]:

@@ -4,3 +4,4 @@ Pillow
 PyMuPDF
 tkinterdnd2
 av
+pyserial>=3.5

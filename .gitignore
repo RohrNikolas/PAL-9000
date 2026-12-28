@@ -20,6 +20,11 @@
 #ui_sidebar.png
 #ui_trash.png
 
+TELEMETRY_PLAN.md
+UI_GUIDELINES.md
+UI_REPLICATION_PLAN.md
+PLAN.md
+
 # Python cache files
 __pycache__/
 *.py[cod]

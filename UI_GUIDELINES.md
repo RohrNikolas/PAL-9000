@@ -135,9 +135,10 @@ Rules:
 ## Dropdown and cascading-menu behavior
 
 Use the shared `CascadingSelector` for dropdowns throughout the app, including
-rocket, flight, file, settings, and destination choices. The rocket status
-control on Fleet > Rockets is the one exception and uses CustomTkinter's
-standard `CTkOptionMenu`. Keep both styles tied to the active PAL 9000 theme;
+rocket, flight, file, and destination choices. The settings window, telemetry
+USB port selector, and rocket status control on Fleet > Rockets use
+CustomTkinter's standard `CTkOptionMenu`.
+Keep both styles tied to the active PAL 9000 theme;
 the VS Code reference informs layout and interaction only.
 
 - Open a compact floating panel below its trigger, with a subtle border,

@@ -160,7 +160,7 @@ APP_NAME = "PAL 9000"
 VERSION = "V 1.0.0"
 RELEASE_DATE = "27.09.2026"
 DEVELOPER_NAME = "Nikolas Rohr"
-GITHUB_URL = "https://www.github.com"
+GITHUB_URL = "https://github.com/RohrNikolas/PAL-9000"
 
 LANGUAGES = tuple(TRANSLATIONS)
 APPEARANCE_MODES = ("Light", "Dark", "System")
@@ -1111,12 +1111,14 @@ def identify_time(columns):
 
 class PlotCanvas(tk.Canvas):
     # Purpose: Initialize this component and its state.
-    def __init__(self, master, *, height=260, **kwargs):
+    def __init__(self, master, *, height=260, seconds_below=None, bold_ticks=False, **kwargs):
         # A 1 px requested width lets the weighted parent determine the final
         # canvas width instead of Tk's default 400 px natural width.
         super().__init__(master, width=1, height=height, background=theme_color(SURFACE),
                          highlightthickness=0, **kwargs)
         self.series = []
+        self.seconds_below = seconds_below
+        self.bold_ticks = bold_ticks
         self.title = ""
         self.x_label = "Time"
         self.view = None
@@ -1126,9 +1128,12 @@ class PlotCanvas(tk.Canvas):
         self.bind("<Configure>", lambda _event: self.draw())
         self.bind("<Motion>", self._hover)
         self.bind("<Leave>", lambda _event: self._hide_hover())
-        self.bind("<ButtonPress-1>", self._start_selection)
-        self.bind("<B1-Motion>", self._move_selection)
-        self.bind("<ButtonRelease-1>", self._finish_selection)
+        self.bind("<MouseWheel>", self._wheel_zoom)
+        self.bind("<Button-4>", self._wheel_zoom)
+        self.bind("<Button-5>", self._wheel_zoom)
+        self.bind("<ButtonPress-1>", self._begin_pan)
+        self.bind("<B1-Motion>", self._drag_pan)
+        self.bind("<ButtonRelease-1>", lambda _event: setattr(self, "drag_origin", None))
 
     # Purpose: Set series.
     def set_series(self, series, title="", x_label="Time"):
@@ -1138,6 +1143,42 @@ class PlotCanvas(tk.Canvas):
 
     def reset_zoom(self):
         self.view = None
+        self.drag_origin = None
+        self.draw()
+
+    def _time_extent(self):
+        points = [p for series in self.series for p in series["points"]]
+        return (min(p[0] for p in points), max(p[0] for p in points)) if points else None
+
+    def _wheel_zoom(self, event):
+        if not self.series or not getattr(self, "_bounds_cache", None): return
+        left, top, right, bottom = self._plot_rect
+        if not (left <= event.x <= right and top <= event.y <= bottom): return
+        xmin, xmax, _, _ = self._bounds_cache
+        full_min, full_max = self._time_extent()
+        if full_max <= full_min: return "break"
+        zoom_in = event.num == 4 if getattr(event, "num", None) in (4, 5) else event.delta > 0
+        span = min(full_max-full_min, max(0.01, (xmax-xmin)*(0.82 if zoom_in else 1/0.82)))
+        fraction = (event.x-left)/(right-left)
+        center = xmin + fraction*(xmax-xmin)
+        start = min(max(center-fraction*span, full_min), full_max-span)
+        self.view = None if span >= full_max-full_min else (start, start+span)
+        self.draw()
+        return "break"
+
+    def _begin_pan(self, event):
+        left, top, right, bottom = getattr(self, "_plot_rect", (0, 0, 0, 0))
+        if self.view and left <= event.x <= right and top <= event.y <= bottom:
+            self.drag_origin = (event.x, self.view)
+
+    def _drag_pan(self, event):
+        if not self.drag_origin or not self.series: return
+        origin, (xmin, xmax) = self.drag_origin
+        left, _, right, _ = self._plot_rect
+        full_min, full_max = self._time_extent()
+        span = xmax-xmin
+        start = min(max(xmin-(event.x-origin)/(right-left)*span, full_min), full_max-span)
+        self.view = (start, start+span)
         self.draw()
 
     def _start_selection(self, event):
@@ -1189,11 +1230,11 @@ class PlotCanvas(tk.Canvas):
         right_padding=24 if axis_count==1 else 20+axis_spacing*(axis_count-1)
         left, right, top, bottom = 66, w-right_padding, 34, h-48
         if right <= left + 32:
-            self.create_text(w/2,h/2,text="Widen the panel to view all selected Y axes",fill=theme_color(MUTED),font=(FONT_BODY,12))
+            self.create_text(w/2,h/2,text="Widen the panel to view all selected Y axes",fill=theme_color(MUTED),font=(FONT_BODY,12,"bold" if self.bold_ticks else "normal"))
             return
         bounds = self._bounds()
         if not bounds:
-            self.create_text(w/2, h/2, text="No numeric data to plot", fill=theme_color(MUTED))
+            self.create_text(w/2, h/2, text="No numeric data to plot", fill=theme_color(MUTED), font=(FONT_BODY, 12, "bold" if self.bold_ticks else "normal"))
             return
         xmin, xmax, ymin, ymax = bounds
         if xmax == xmin: xmax = xmin + 1
@@ -1214,7 +1255,7 @@ class PlotCanvas(tk.Canvas):
             y = top + i * (bottom-top)/4
             value = primary_max - i*(primary_max-primary_min)/4
             self.create_line(left, y, right, y, fill=theme_color(GRID))
-            self.create_text(left-7, y, text=f"{value:.4g}", fill=theme_color(MUTED), anchor="e", font=(FONT_BODY, 9))
+            self.create_text(left-7, y, text=f"{value:.4g}", fill=theme_color(MUTED), anchor="e", font=(FONT_BODY, 9, "bold" if self.bold_ticks else "normal"))
         # Every selected channel gets its own labeled, color-matched Y axis.
         self.create_line(left,top,left,bottom,fill=theme_color(MUTED),width=1)
         for index,item in enumerate(self.series):
@@ -1239,10 +1280,11 @@ class PlotCanvas(tk.Canvas):
                 y=top+i*(bottom-top)/4
                 if index>0:
                     axis_value=axis_max-i*(axis_max-axis_min)/4
-                    self.create_text(label_x,y,text=f"{axis_value:.4g}",fill=theme_color(MUTED),anchor=label_anchor,font=(FONT_BODY,9))
+                    self.create_text(label_x,y,text=f"{axis_value:.4g}",fill=theme_color(MUTED),anchor=label_anchor,font=(FONT_BODY,9,"bold" if self.bold_ticks else "normal"))
                 self.create_line(tick_start,y,tick_end,y,fill=color,width=1)
         span = xmax-xmin
-        seconds = self.view is not None and span <= 150
+        seconds = (span < self.seconds_below if self.seconds_below is not None
+                   else self.view is not None and span <= 150)
         shown_span = span if seconds else span/60
         if seconds:
             intervals=max(4,int((right-left)//60))
@@ -1257,7 +1299,7 @@ class PlotCanvas(tk.Canvas):
             x = left+(sec-xmin)/span*(right-left)
             self.create_line(x, top, x, bottom, fill=theme_color(GRID), tags="grid")
             anchor="w" if x-left<24 else "e" if right-x<24 else "center"
-            self.create_text(x, bottom+14, text=f"{tick:g}", fill=theme_color(MUTED), anchor=anchor, font=(FONT_BODY, 9))
+            self.create_text(x, bottom+14, text=f"{tick:g}", fill=theme_color(MUTED), anchor=anchor, font=(FONT_BODY, 9, "bold" if self.bold_ticks else "normal"))
             tick += step
         self.x_label = "MET (seconds)" if seconds else "MET (minutes)"
         self.create_text((left+right)/2, h-9, text=self.x_label, fill=theme_color(MUTED), font=(FONT_BODY, 12, "bold"))
@@ -1462,7 +1504,7 @@ class DatasetPlots(ctk.CTkFrame):
         controls.grid(row=2,column=0,padx=SPACE_3,pady=(0,SPACE_1),sticky="e")
         self._plot_controls=controls
         ctk.CTkButton(controls,text="Reset zoom",width=90,height=28,fg_color=BLUE,hover_color=BLUE_HOVER,command=lambda:self.main_plot.reset_zoom()).pack(side="right")
-        self.main_plot = PlotCanvas(top, height=920)
+        self.main_plot = PlotCanvas(top, height=920, seconds_below=120)
         self.main_plot.grid(row=3, column=0, padx=SPACE_2, pady=(0, SPACE_3), sticky="ew")
         stats = ctk.CTkFrame(self, fg_color=SURFACE, corner_radius=8)
         stats.grid(row=1,column=0,sticky="ew",pady=(0,8))

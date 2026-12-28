@@ -46,9 +46,10 @@ from pathlib import Path
 from tkinter import filedialog
 
 import customtkinter as ctk
+from pal9000.support.windows import ThemedToplevel
 from pal9000.support.core import ERROR, PAGE_GUTTER, BLUE, BLUE_HOVER, TEXT, MUTED
 
-class MessageDialog(ctk.CTkToplevel):
+class MessageDialog(ThemedToplevel):
     # Purpose: Initialize this component and its state.
     def __init__(self, parent, title: str, message: str, *, kind: str = "info",
                  buttons: tuple[str, str] | None = None):
@@ -94,12 +95,11 @@ class MessageDialog(ctk.CTkToplevel):
     def _center_over(self, parent):
         self.update_idletasks()
         width, height = max(360, self.winfo_reqwidth()), self.winfo_reqheight()
-        x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
-        y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
-        self.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
+        self.geometry(f"{width}x{height}")
+        self.center_on_screen()
 
 
-class TextPrompt(ctk.CTkToplevel):
+class TextPrompt(ThemedToplevel):
     # Purpose: Initialize this component and its state.
     def __init__(self, parent, title: str, prompt: str):
         super().__init__(parent)
@@ -134,11 +134,7 @@ class TextPrompt(ctk.CTkToplevel):
 
     # Purpose: Manage over.
     def _center_over(self, parent):
-        self.update_idletasks()
-        width, height = self.winfo_width(), self.winfo_height()
-        x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
-        y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
-        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        self.center_on_screen()
 
 
 # Purpose: Show message.
@@ -155,7 +151,7 @@ def ask_yes_no(parent, title: str, message: str,
     return dialog.result
 
 
-class DatasetRemovalDialog(ctk.CTkToplevel):
+class DatasetRemovalDialog(ThemedToplevel):
     """First confirmation for removing a CSV panel from the current view."""
     def __init__(self, parent, filename: str):
         super().__init__(parent)
@@ -184,9 +180,8 @@ class DatasetRemovalDialog(ctk.CTkToplevel):
         self.grab_set()
         self.update_idletasks()
         width,height=max(440,self.winfo_reqwidth()),self.winfo_reqheight()
-        x=parent.winfo_rootx()+(parent.winfo_width()-width)//2
-        y=parent.winfo_rooty()+(parent.winfo_height()-height)//2
-        self.geometry(f"{width}x{height}+{max(0,x)}+{max(0,y)}")
+        self.geometry(f"{width}x{height}")
+        self.center_on_screen()
 
     def _accept(self):
         self.result=True
@@ -222,7 +217,7 @@ def ask_text(parent, title: str, prompt: str) -> str | None:
     return dialog.result
 
 
-class FormPrompt(ctk.CTkToplevel):
+class FormPrompt(ThemedToplevel):
     # Purpose: Initialize this component and its state.
     def __init__(self, parent, title: str, fields: tuple[tuple[str, str], ...]):
         super().__init__(parent)
@@ -261,9 +256,8 @@ class FormPrompt(ctk.CTkToplevel):
     def _center_over(self, parent):
         self.update_idletasks()
         width, height = max(420, self.winfo_reqwidth()), self.winfo_reqheight()
-        x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
-        y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
-        self.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
+        self.geometry(f"{width}x{height}")
+        self.center_on_screen()
 
 
 # Purpose: Ask for form.

@@ -310,6 +310,7 @@ class PAL_9000(ctk.CTk, DnDWrapper):
         if self.settings_window is not None and self.settings_window.winfo_exists():
             self.settings_window.refresh_language(self.translation)
             self.settings_window.language_select.set(language)
+            self.settings_window.fit_content()
 
     def change_appearance(self, appearance: str) -> None:
         ctk.set_appearance_mode(appearance)
@@ -320,6 +321,10 @@ class PAL_9000(ctk.CTk, DnDWrapper):
         ctk.set_widget_scaling(int(scale.replace("%", "")) / 100)
         self.settings["scale"] = scale
         save_settings(self.settings)
+        if self.settings_window is not None and self.settings_window.winfo_exists():
+            self.settings_window.fit_content()
+            # CustomTkinter temporarily locks window dimensions during scaling.
+            self.settings_window.after(1100, self.settings_window.fit_content)
 
     def reset_settings(self) -> None:
         self.change_language(DEFAULT_SETTINGS["language"])

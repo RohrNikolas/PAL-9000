@@ -25,12 +25,13 @@
 
 
 import customtkinter as ctk
+from pal9000.support.windows import ThemedToplevel
 from pal9000.support.core import (
     CascadingSelector, ERROR, FONT_BODY, FONT_SIZES, MenuItem, PAGE_GUTTER,
 )
 
 
-class ChecklistDestinationDialog(ctk.CTkToplevel):
+class ChecklistDestinationDialog(ThemedToplevel):
     # Purpose: Initialize this component and its state.
     def __init__(self, parent, fleet_store, initial_rocket_id=None, initial_flight_id=None,
                  purpose="checklist"):
@@ -90,6 +91,7 @@ class ChecklistDestinationDialog(ctk.CTkToplevel):
                                if f["id"] == initial_flight_id), None)
                 if flight:
                     self.flight_box.set_title(flight["name"])
+        self.center_on_screen()
 
     # Purpose: Manage selected.
     def _rocket_selected(self, name: str):
@@ -123,7 +125,7 @@ def choose_checklist_destination(parent, fleet_store, initial_rocket_id=None, in
     return dialog.result
 
 
-class FlightPickerDialog(ctk.CTkToplevel):
+class FlightPickerDialog(ThemedToplevel):
     # Purpose: Initialize this component and its state.
     def __init__(self, parent, rocket: dict):
         super().__init__(parent)
@@ -154,6 +156,7 @@ class FlightPickerDialog(ctk.CTkToplevel):
         )
         ctk.CTkButton(buttons, text="Choose", command=self._choose,
                       state="normal" if self.by_name else "disabled").grid(row=0, column=1)
+        self.center_on_screen()
 
     # Purpose: Choose choose.
     def _choose(self):
