@@ -1,24 +1,24 @@
 # Images, not to track
-antenna.png
-cam-recorder.png
-clipboard.png
-home.png
-servers.png
-settings.png
-Logo Dark.jpg
-Logo White.jpg
-down-arrow.png
-download.png
-edit.png
-sidebar.png
-trash.png
-ui_back.png
-ui_chevron.png
-ui_download.png
-ui_edit.png
-ui_plus.png
-ui_sidebar.png
-ui_trash.png
+#antenna.png
+#cam-recorder.png
+#clipboard.png
+#home.png
+#servers.png
+#settings.png
+#Logo Dark.jpg
+#Logo White.jpg
+#down-arrow.png
+#download.png
+#edit.png
+#sidebar.png
+#trash.png
+#ui_back.png
+#ui_chevron.png
+#ui_download.png
+#ui_edit.png
+#ui_plus.png
+#ui_sidebar.png
+#ui_trash.png
 
 # Python cache files
 __pycache__/
