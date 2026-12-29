@@ -79,6 +79,15 @@
 # | PlotCanvas.__init__(...)                    | Initialize this component and its state.                             |
 # +---------------------------------------------+----------------------------------------------------------------------+
 # | PlotCanvas.set_series(...)                  | Set series.                                                          |
+# | PlotCanvas.reset_zoom(...)                  | Restore the full time range and cancel active gestures.              |
+# | PlotCanvas._time_extent(...)                | Find the full time range of the plotted data.                        |
+# | PlotCanvas._wheel_zoom(...)                 | Zoom the time axis around the pointer.                               |
+# | PlotCanvas._begin_pan(...)                  | Begin panning an existing time view.                                 |
+# | PlotCanvas._drag_pan(...)                   | Pan the time view within the data extent.                            |
+# | PlotCanvas._cancel_interaction(...)         | Clear an interrupted selection or pan.                               |
+# | PlotCanvas._start_selection(...)            | Start selecting a time interval.                                     |
+# | PlotCanvas._move_selection(...)             | Update the full-height selection rectangle.                          |
+# | PlotCanvas._finish_selection(...)           | Zoom to the selected time interval.                                  |
 # +---------------------------------------------+----------------------------------------------------------------------+
 # | PlotCanvas._bounds(...)                     | Manage bounds.                                                       |
 # +---------------------------------------------+----------------------------------------------------------------------+
@@ -137,6 +146,7 @@ import customtkinter as ctk
 from PIL import Image, ImageOps
 from dataclasses import dataclass, field
 from typing import Callable
+from types import SimpleNamespace
 import tkinter as tk
 import math
 import bisect
@@ -1124,6 +1134,7 @@ class PlotCanvas(tk.Canvas):
         self.view = None
         self.drag_origin = None
         self._selection_start = None
+        self._selection_end = None
         self._hover_items = None
         self.bind("<Configure>", lambda _event: self.draw())
         self.bind("<Motion>", self._hover)
@@ -1131,9 +1142,16 @@ class PlotCanvas(tk.Canvas):
         self.bind("<MouseWheel>", self._wheel_zoom)
         self.bind("<Button-4>", self._wheel_zoom)
         self.bind("<Button-5>", self._wheel_zoom)
-        self.bind("<ButtonPress-1>", self._begin_pan)
-        self.bind("<B1-Motion>", self._drag_pan)
-        self.bind("<ButtonRelease-1>", lambda _event: setattr(self, "drag_origin", None))
+        self.bind("<ButtonPress-1>", self._start_selection)
+        self.bind("<B1-Motion>", self._move_selection)
+        self.bind("<ButtonRelease-1>", self._finish_selection)
+        for button in ("<Shift-ButtonPress-1>", "<ButtonPress-3>"):
+            self.bind(button, self._begin_pan)
+        for motion in ("<Shift-B1-Motion>", "<B3-Motion>"):
+            self.bind(motion, self._drag_pan)
+        self.bind("<Shift-ButtonRelease-1>", self._cancel_interaction)
+        self.bind("<ButtonRelease-3>", self._cancel_interaction)
+        self.bind("<Unmap>", self._cancel_interaction, add="+")
 
     # Purpose: Set series.
     def set_series(self, series, title="", x_label="Time"):
@@ -1141,19 +1159,23 @@ class PlotCanvas(tk.Canvas):
         self.title, self.x_label = title, x_label
         self.draw()
 
+    # Purpose: Restore the full time range and cancel active gestures.
     def reset_zoom(self):
         self.view = None
-        self.drag_origin = None
+        self._cancel_interaction()
         self.draw()
 
+    # Purpose: Find the full time range of the plotted data.
     def _time_extent(self):
         points = [p for series in self.series for p in series["points"]]
         return (min(p[0] for p in points), max(p[0] for p in points)) if points else None
 
+    # Purpose: Zoom the time axis around the pointer.
     def _wheel_zoom(self, event):
         if not self.series or not getattr(self, "_bounds_cache", None): return
         left, top, right, bottom = self._plot_rect
         if not (left <= event.x <= right and top <= event.y <= bottom): return
+        self._cancel_interaction()
         xmin, xmax, _, _ = self._bounds_cache
         full_min, full_max = self._time_extent()
         if full_max <= full_min: return "break"
@@ -1166,11 +1188,14 @@ class PlotCanvas(tk.Canvas):
         self.draw()
         return "break"
 
+    # Purpose: Begin panning an existing time view.
     def _begin_pan(self, event):
+        self._cancel_interaction()
         left, top, right, bottom = getattr(self, "_plot_rect", (0, 0, 0, 0))
         if self.view and left <= event.x <= right and top <= event.y <= bottom:
             self.drag_origin = (event.x, self.view)
 
+    # Purpose: Pan the time view within the data extent.
     def _drag_pan(self, event):
         if not self.drag_origin or not self.series: return
         origin, (xmin, xmax) = self.drag_origin
@@ -1181,26 +1206,50 @@ class PlotCanvas(tk.Canvas):
         self.view = (start, start+span)
         self.draw()
 
+    # Purpose: Clear an interrupted selection or pan.
+    def _cancel_interaction(self, _event=None):
+        self.drag_origin = None
+        self._selection_start = None
+        self._selection_end = None
+        self.delete("zoom-selection")
+
+    # Purpose: Start selecting a time interval.
     def _start_selection(self, event):
+        self._cancel_interaction()
+        if not self.series or not getattr(self, "_bounds_cache", None): return
         left, top, right, bottom = getattr(self, "_plot_rect", (0, 0, 0, 0))
         if left <= event.x <= right and top <= event.y <= bottom:
             self._selection_start = (event.x, event.y)
+            self._selection_end = event.x
 
+    # Purpose: Update the full-height selection rectangle.
     def _move_selection(self, event):
         if self._selection_start is None: return
+        if not self.series or not self._bounds_cache:
+            self._cancel_interaction()
+            return
         left, top, right, bottom = self._plot_rect
         x0, _y0 = self._selection_start
+        x0 = min(right, max(left, x0))
         x1 = min(right, max(left, event.x))
+        self._selection_end = x1
         self.delete("zoom-selection")
         self.create_rectangle(x0, top, x1, bottom, outline=theme_color(BLUE), fill=theme_color(BLUE), stipple="gray25", tags="zoom-selection")
 
+    # Purpose: Zoom to the selected time interval.
     def _finish_selection(self, event):
+        if self.drag_origin is not None:
+            self._cancel_interaction()
+            return
         if self._selection_start is None: return
+        if not self.series or not self._bounds_cache:
+            self._cancel_interaction()
+            return
         left, top, right, bottom = self._plot_rect
-        x0, y0 = self._selection_start
-        x1, y1 = min(right, max(left, event.x)), min(bottom, max(top, event.y))
-        self._selection_start = None
-        self.delete("zoom-selection")
+        x0, _ = self._selection_start
+        x0 = min(right, max(left, x0))
+        x1 = min(right, max(left, event.x))
+        self._cancel_interaction()
         if abs(x1-x0) < 8: return
         xmin, xmax, ymin, ymax = self._bounds_cache
         xlo, xhi = sorted((xmin+(x0-left)/(right-left)*(xmax-xmin), xmin+(x1-left)/(right-left)*(xmax-xmin)))
@@ -1222,6 +1271,7 @@ class PlotCanvas(tk.Canvas):
     def draw(self):
         self.delete("all")
         self._hover_items=None
+        self._bounds_cache = None
         w, h = max(1, self.winfo_width()), max(80, self.winfo_height())
         axis_count=max(1,len(self.series))
         minimum_plot_width=max(240,int(w*.45))
@@ -1339,6 +1389,8 @@ class PlotCanvas(tk.Canvas):
                         if u0>u1: accepted=False; break
                 if accepted:
                     self.create_line(ax+u0*dx,ay+u0*dy,ax+u1*dx,ay+u1*dy,fill=color,width=2,tags=(f"series{index}","clipped-trace"))
+        if self._selection_start is not None and self._selection_end is not None:
+            self._move_selection(SimpleNamespace(x=self._selection_end))
 
     # Purpose: Start pan.
     def _start_pan(self, event):

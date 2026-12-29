@@ -32,6 +32,26 @@ historical background; its measurements and instructions are not requirements.
 6. **Prefer clarity over decoration.** Every color, icon, border, and control
    should help identify content, state, or an action.
 
+## Feature Preservation and Backward Compatibility
+
+This rule applies to all future development in this repository, including UI
+changes, refactoring, architecture, bug fixes, dependencies, shared components,
+pages, settings, plots, file handling, and data persistence.
+
+1. Existing functionality is protected by default.
+2. Never remove or disable an existing feature without explicit user authorization.
+3. Never silently replace an existing interaction or workflow with a different one.
+4. Preserve all existing capabilities of a modified component unless the user
+   explicitly requests otherwise.
+5. Before implementing changes, inspect affected components and identify their
+   existing functionality and dependencies.
+6. Preserve the original behavior when refactoring.
+7. Ensure existing functionality continues to work when introducing new features.
+8. Fix the underlying problem without unnecessarily changing unrelated behavior.
+9. If an existing feature conflicts with a requested change, stop and ask the
+   user before sacrificing either feature.
+10. Test existing functionality affected by a change, not just the new feature.
+
 ## Spacing and alignment
 
 ### Standard spacing scale

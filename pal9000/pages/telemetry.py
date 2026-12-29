@@ -108,15 +108,20 @@ class TelemetryPage(ctk.CTkFrame):
         self.status = ctk.CTkLabel(self.live_view, text="", text_color=MUTED, font=(FONT_BODY, FONT_SIZES["supporting"]), anchor="w", wraplength=650)
         self.status.grid(row=1, column=0, pady=(0, 8), sticky="ew")
         self.dashboard = TelemetryDashboard(self.live_view)
-        self.dashboard.grid(row=2, column=0, pady=(0, 24), sticky="nsew")
+        self.dashboard.grid(row=2, column=0, sticky="nsew")
         self.live_view._parent_canvas.bind("<Configure>", self._fit_dashboard_height, add="+")
+        self.status.bind("<Configure>", self._fit_dashboard_height, add="+")
         self._refresh_ports()
         self._port_poll_job = self.after(100, self._poll_ports)
 
-    def _fit_dashboard_height(self, event):
-        scale = self._get_widget_scaling()
-        available = (event.height - self.status.winfo_reqheight()) / scale - 40
-        self.live_view.grid_rowconfigure(2, minsize=max(0, int(available)))
+    def _fit_dashboard_height(self, _event=None):
+        """Fill the scroll viewport below the status while retaining overflow scrolling."""
+        viewport = self.live_view._parent_canvas.winfo_height()
+        status_height = self.status.winfo_reqheight()
+        status_gap = round(self._apply_widget_scaling(8))
+        available = max(0, viewport - status_height - status_gap)
+        if self.live_view.grid_rowconfigure(2, "minsize") != available:
+            self.live_view.grid_rowconfigure(2, minsize=available)
 
     def _fit_toolbar(self, event):
         width = self.winfo_width() / self._get_widget_scaling() - 2 * PAGE_GUTTER

@@ -128,6 +128,31 @@ class PortSelectorTests(unittest.TestCase):
         self.assertFalse(any(isinstance(widget, ctk.CTkFrame) for widget in summary.winfo_children()))
         dashboard.destroy()
 
+    def test_live_dashboard_fills_viewport_on_resize(self):
+        self.page.pack(fill="both", expand=True)
+        self.page.setup.grid_remove()
+        self.page.live_view.grid(row=1, column=0, padx=24, sticky="nsew")
+        self.page.status.configure(text="Simulated test saved. Open Fleet or Flight Data to inspect it.")
+        measurements = []
+        for size in ("1400x800", "1400x1000", "1400x900"):
+            self.root.geometry(size)
+            self.root.update()
+            self.root.update_idletasks()
+            dashboard = self.page.dashboard
+            viewport = self.page.live_view._parent_canvas
+            self.assertFalse(dashboard._stacked)
+            self.assertAlmostEqual(dashboard.winfo_rooty() + dashboard.winfo_height(),
+                                   viewport.winfo_rooty() + viewport.winfo_height(), delta=2)
+            self.assertEqual(dashboard._readings.winfo_height(), dashboard.winfo_height())
+            self.assertEqual(dashboard._summary.winfo_y() + dashboard._summary.winfo_height(),
+                             dashboard.winfo_height())
+            measurements.append((dashboard.plot.winfo_height(), dashboard._summary.winfo_height(),
+                                 dashboard._readings.winfo_width(), dashboard._chart.winfo_width(),
+                                 dashboard._summary.winfo_width()))
+        self.assertGreater(measurements[1][0], measurements[0][0])
+        self.assertGreater(measurements[1][0], measurements[2][0])
+        self.assertEqual(len({m[1:] for m in measurements}), 1)
+
     def test_live_plot_reuses_flight_hover_during_redraw_and_zoom(self):
         self.root.geometry("900x700")
         flight_plot = PlotCanvas(self.root, height=300)
